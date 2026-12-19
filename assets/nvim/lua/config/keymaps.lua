@@ -1,7 +1,11 @@
 local map = vim.keymap.set
 
--- Clear search highlight on Esc
-map("n", "<Esc>", "<cmd>nohlsearch<CR>", { desc = "Clear search highlight" })
+-- Ctrl-L navigates splits, so clear native multicursors here instead.
+local multicursor = vim.api.nvim_create_namespace("nvim.multicursor")
+map("n", "<Esc>", function()
+  vim.cmd.nohlsearch()
+  vim.api.nvim_buf_clear_namespace(0, multicursor, 0, -1)
+end, { desc = "Clear search highlight and multicursors" })
 
 -- Double Esc in terminal mode → normal mode
 map("t", "<Esc><Esc>", "<C-\\><C-n>", { desc = "Exit terminal mode (to normal mode)" })
@@ -67,10 +71,6 @@ map("i", "<C-Left>", "<C-o>b", { desc = "Jump word backward" })
 map("i", "<C-Right>", "<C-o>w", { desc = "Jump word forward" })
 map("i", "<M-b>", "<C-o>b", { desc = "Jump word backward (iTerm2)" })
 map("i", "<M-f>", "<C-o>w", { desc = "Jump word forward (iTerm2)" })
-
--- Diagnostic navigation
-map("n", "]d", function() vim.diagnostic.jump({ count = 1, float = true }) end, { desc = "Next diagnostic" })
-map("n", "[d", function() vim.diagnostic.jump({ count = -1, float = true }) end, { desc = "Previous diagnostic" })
 
 -- Oil.nvim: open parent directory
 map("n", "-", "<cmd>Oil<CR>", { desc = "Open parent directory (Oil)" })

@@ -1,19 +1,26 @@
 # Neovim Config
 
-Neovim configuration targeting Go, Terraform, Bash, YAML.
+Neovim 0.13+ configuration targeting Go, Terraform, Bash and YAML.
 
 ## Installation
 
 Dependencies:
 ```sh
 # node required for bash and yaml LSPs, node depends on simdjson
-pacman -Sy neovim ripgrep fd fzf nodejs simdjson ttf-jetbrains-mono-nerd
+pacman -S --needed neovim ripgrep fd fzf nodejs simdjson ttf-jetbrains-mono-nerd
 ```
 
-Copy configs:
+For a first install from the repository root:
 ```sh
-cp -r nvim ~/.config/nvim
+mkdir -p ~/.config
+cp -r assets/nvim ~/.config/nvim
 ```
+
+Upgrading an existing setup to 0.13? Run `:packupdate dropbar.nvim flash.nvim`
+and restart Neovim. Dropbar versions before 14.3.0 can stop startup with
+`Invalid 'event': 'BufModifiedSet'`. Older Flash revisions fail on the first
+search character with `search_match_lines: symbol not found`. Updating the
+plugins fixes both errors.
 
 ## Architecture
 
@@ -33,20 +40,18 @@ nvim/
     scrollbar.lua           ← scrollbar with git/diagnostic markers
     dropbar.lua             ← breadcrumb navigation bar
     lualine.lua             ← statusline (branch, diagnostics, LSP, mode)
-    trouble.lua             ← diagnostic/symbol tree viewer
+    flash.lua               ← labelled jumps and Treesitter selections
+    markdown.lua            ← Markdown rendering and preview
     ui.lua                  ← which-key, colorscheme
     auto-layout.lua         ← automatic keyboard layout switching via swaymsg
     treesitter.lua          ← treesitter parser config and highlights
-    todo-comments.lua       ← highlight TODO/FIXME/HACK comments
     vim.lua                 ← vim reflection commands (health, mason, etc.)
 ```
 
 ### Plugin Manager: vim.pack (native)
 
-This config uses Neovim 0.12's built-in `vim.pack` module — no external plugin manager.
-Plugins are declared in `init.lua` with `vim.pack.add()`. A local lockfile (`nvim-pack-lock.json`) is generated on first run/update.
-
-Update plugins: `:lua vim.pack.update()`
+Plugins are declared in `init.lua` with `vim.pack.add()`. Run `:packupdate` to
+review updates, then `:restart` to reload the config and restore the session.
 
 ### Plugins
 
@@ -65,11 +70,10 @@ Update plugins: `:lua vim.pack.update()`
 | [dropbar.nvim](https://github.com/Bekaboo/dropbar.nvim) | Breadcrumb bar | File path + code structure navigation at top of window |
 | [nvim-web-devicons](https://github.com/nvim-tree/nvim-web-devicons) | Filetype icons | Icons for file explorers, pickers, which-key |
 | [lualine.nvim](https://github.com/nvim-lualine/lualine.nvim) | Statusline | Lightweight, themed statusline with mode/branch/etc |
-| [trouble.nvim](https://github.com/folke/trouble.nvim) | Diagnostic viewer | Tree-structured diagnostics, symbols, references |
-| [kanagawa.nvim](https://github.com/rebelot/kanagawa.nvim) | Colorscheme | Dark theme with pastel colors, inspired by the kanagawa wave |
+| [nightfox.nvim](https://github.com/EdenEast/nightfox.nvim) | Colorscheme | Carbonfox dark theme |
 | [nvim-treesitter](https://github.com/nvim-treesitter/nvim-treesitter) | Treesitter | Enhanced syntax highlighting and text objects |
-| [plenary.nvim](https://github.com/nvim-lua/plenary.nvim) | Utilities | Lua utility functions (dependency for other plugins) |
-| [todo-comments.nvim](https://github.com/folke/todo-comments.nvim) | Todo highlights | Highlight and search TODO/FIXME/HACK/NOTE comments |
+| [flash.nvim](https://github.com/folke/flash.nvim) | Navigation | Labelled jumps and Treesitter selections |
+| [render-markdown.nvim](https://github.com/MeanderingProgrammer/render-markdown.nvim) | Markdown | Inline rendering and side preview |
 
 ### LSP Servers (auto-installed by Mason)
 
@@ -96,6 +100,10 @@ See [vim-cheatsheet.md](vim-cheatsheet.md) for the full keybinding reference.
 |-----|--------|
 | `<Space>ff` | Find file (fuzzy) |
 | `<Space>fg` | Grep across project |
+| `<Space>f.` | Resume the last picker |
+| `<Space>fu` | Browse undo history with diff previews |
+| `<Space>fq` | Search the quickfix list |
+| `<Space>fk` | Search global and current-buffer keybindings |
 | `<Space>fb` | Switch between open files (buffers) |
 | `<Space>e` | Toggle file explorer sidebar |
 | `-` | Open directory browser (oil.nvim) |
@@ -106,6 +114,27 @@ See [vim-cheatsheet.md](vim-cheatsheet.md) for the full keybinding reference.
 | `K` | Hover documentation |
 | `<Space>ln` / `grn` | Rename symbol |
 | `<Space>la` | Code action |
+| `<Space>ld` / `<Space>lb` | Search all diagnostics / current buffer diagnostics |
+| `<Space>ls` / `<Space>lw` | Search document / workspace symbols |
+| `<Space>ll` | Search LSP locations and incoming/outgoing calls |
+| `<Space>tH` | Toggle inlay hints for this buffer when supported by the language server |
+| `<Space>fT` | Search the project for TODO, FIXME, HACK, NOTE, BUG and WARN markers followed by a colon |
+
+Snacks pickers replace the Trouble panels. Use `<Space>ld` and `<Space>ls`
+instead of `<Space>lD` and `<Space>lS`.
+
+### Project sessions
+
+Start `nvim` without file arguments to restore the current directory's buffers
+and splits and save them on exit. Opening a file directly (e.g. `nvim README.md`)
+skips both steps, so a quick edit won't replace your saved layout.
+
+### Large files
+
+Snacks enters big-file mode for files over 5 MiB or with an average line
+length over 5,000 bytes. It skips syntax highlighting, LSP, completion and
+Git signs, and turns off wrapping and automatic folding. `<Space>vB` restores
+normal filetype handling for this buffer without discarding unsaved edits.
 
 ### Completion
 
@@ -123,10 +152,12 @@ Completion appears automatically as you type, or on an LSP trigger such as `.`. 
 
 ### How vim.pack works
 
-Plugins are declared in `nvim/init.lua` in the `vim.pack.add({...})` call. Each entry
-is a table with `src` (GitHub URL) and `version` (semver range). On startup, vim.pack
-loads plugins from `~/.local/share/nvim/site/pack/core/opt/`. If a plugin is missing
-from disk, it prompts to install.
+Each entry has a `src` (GitHub URL) and an optional `version` range. Neovim
+prompts to install missing plugins. `zerno i` replaces the config directory,
+including the generated lockfile. On the next launch, `vim.pack` rebuilds the
+lockfile from installed revisions. A one-time "Repaired corrupted lock data"
+message is expected. Use `:packupdate` to fetch newer revisions within the
+configured ranges.
 
 ### Key paths
 
@@ -141,7 +172,7 @@ from disk, it prompts to install.
 
 Inside nvim:
 ```vim
-:lua vim.pack.update()
+:packupdate
 ```
 This fetches new commits, shows a changelog.
 The local lockfile is automatically updated with new commit hashes.
@@ -149,9 +180,9 @@ The local lockfile is automatically updated with new commit hashes.
 ### Update a single plugin
 
 ```vim
-:lua vim.pack.update({"snacks.nvim"})
+:packupdate snacks.nvim
 ```
-Pass the plugin **name** (not URL) as a list.
+Pass the plugin **name** (not URL).
 
 ### Add a new plugin
 
@@ -168,15 +199,10 @@ Pass the plugin **name** (not URL) as a list.
 1. Remove the entry from `vim.pack.add({...})` in `init.lua`
 2. Remove the corresponding `require()` line
 3. Delete or clean up the config file in `lua/plugins/`
-4. Delete plugin from disk:
-   ```bash
-   rm -rf ~/.local/share/nvim/site/pack/core/opt/<plugin-name>
-   ```
-   Or from inside nvim:
+4. Restart Neovim, then remove the inactive plugin from disk and the lockfile:
    ```vim
-   :lua vim.pack.del({"plugin-name"})
+   :packdel plugin-name
    ```
-5. The lockfile entry is cleaned up automatically on next startup
 
 ### Nuclear reset (reinstall everything)
 
@@ -211,6 +237,13 @@ LSP servers live in `~/.local/share/nvim/mason/`. To nuke and reinstall:
 rm -rf ~/.local/share/nvim/mason/
 ```
 Then restart nvim — Mason will reinstall `ensure_installed` servers automatically.
+
+## Smoke test
+
+After upgrading Neovim or plugins, run `./hacks/test-nvim.sh` from
+the repo root. It loads `assets/nvim` with your installed plugins and `gopls`,
+edits a temporary project and exits nonzero on failure. Run the regular config
+once first so plugin and language server installation can finish.
 
 ## Troubleshooting
 

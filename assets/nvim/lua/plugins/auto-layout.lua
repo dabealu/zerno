@@ -3,6 +3,8 @@
 -- On InsertLeave: save current layout, switch to US (0).
 -- On InsertEnter: restore the saved layout.
 -- Command-line mode always uses US but must not overwrite the saved insert layout.
+if not vim.env.SWAYSOCK then return end
+
 local function get_layout()
   local result = vim.fn.system({ "swaymsg", "-t", "get_inputs" })
   local ok, inputs = pcall(vim.json.decode, result)

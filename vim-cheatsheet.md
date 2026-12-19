@@ -4,14 +4,26 @@
 
 | Group | Key | Purpose |
 |-------|-----|---------|
-| Find | `f` | Files, grep, buffers, recent, git, TODOs |
+| Find | `f` | Files, grep, buffers, recent, git, TODOs, keybindings |
 | LSP | `l` | Rename, code actions, format, diagnostics, symbols, references |
 | Git | `g` | Hunks, blame, diff, browser |
 | Buffer | `b` | Next, prev, delete, list, switch |
-| Toggle | `t` | Wrap, invis, spell, hlsearch, zen |
+| Toggle | `t` | Wrap, invis, spell, hlsearch, inlay hints, zen |
 | Dropbar | `d` | Breadcrumb navigation |
 | Project | `p` | Switch projects (scans ~/src/) |
 | Vim | `v` | Messages, health, mason, registers, config |
+
+## Find shortcuts and keep search results
+
+- `<Space>f.` resumes the last picker with its search and cursor position.
+- `<Space>fu` previews edits to the current buffer. `Enter` restores the
+  selected state, `Ctrl-Y` copies the added lines.
+- `<Space>fk` searches global and current-buffer mappings by key or description.
+  Try `rename` or `inlay` in a Go file. `Enter` runs the selected mapping.
+- `<Space>fg` searches the project. To keep the results, press `Ctrl-Q` in
+  the picker. Use `Tab` first to select just the matches you want.
+- `<Space>fq` searches the quickfix list. `]q` / `[q` jump to the next /
+  previous entry. `:cclose` hides the list and `:copen` reopens it.
 
 ## Motions
 
@@ -115,22 +127,55 @@ Treesitter scope (same indentation): `ii`, `ai`, `[i`, `]i`.
 | `C-d` / `C-u` | Scroll half page down / up |
 | `zz` | Center screen |
 | `:w` / `:q` / `:wq` / `:q!` | Save / quit |
+| `ZR` / `:restart` | Restart Neovim and restore the session |
+| `<Space>vB` | Leave big-file mode without reloading from disk |
+| `<Space>v?` | Open this cheatsheet |
+| `<Space>fT` | Find TODO, FIXME, HACK, NOTE, BUG and WARN markers across the project |
+
+## Multiple cursors (Neovim 0.13+)
+
+| Key | Action |
+|-----|--------|
+| `Q` / `Ctrl-click` | Toggle a cursor at the current position / mouse pointer |
+| Visual `Q` | Add a cursor on each selected line |
+| `zq*` / `zqn` | Add cursors on every occurrence of this word / last search pattern |
+| `zq{motion}` | Repeat a motion and place cursors, e.g. `zqw` for each word |
+| `q=` | Toggle synchronized cursor movement |
+| `[C` / `]C` | Jump to previous / next cursor |
+| Normal `Esc` | Clear extra cursors and search highlighting (`C-l` moves right between splits) |
+| `gQ` | Restore the previous cursors |
+
+Example: `zq*gvc` changes every occurrence of the word under the cursor. Type the replacement, then press `Esc` to leave insert mode and `Esc` again to clear the cursors.
 
 ## LSP
 
 | Key | Action |
 |-----|--------|
-| `gd` | Go to definition |
+| `gd` / `grd` | Go to definition |
 | `grr` | Go to references |
 | `gri` | Go to implementation |
-| `gD` | Go to declaration |
+| `gD` / `grl` | Go to declaration |
 | `grt` | Go to type definition |
 | `grn` | Rename symbol |
 | `gra` | Code action |
-| `K` | Hover documentation |
+| `K` / `grk` | Hover documentation |
+| `grx` | Run code lens |
 | `C-o` / `C-i` | Jump back / forward |
-| `[d` / `]d` | Previous / next diagnostic |
+| `[d` / `]d` | Previous / next diagnostic in this buffer (`3]d` jumps three ahead) |
+| `<Space>le` | Show diagnostic details at the cursor |
+| `<Space>ld` / `<Space>lb` | Search all diagnostics / current buffer diagnostics |
+| `<Space>ls` / `<Space>lw` | Search document / workspace symbols |
+| `<Space>ll` | Search definitions, references, implementations, declarations and calls |
+| `<Space>tH` | Toggle inlay hints in this buffer (off by default). Lowercase `<Space>th` toggles search highlighting. |
 | `[w` / `]w` | Previous / next LSP reference highlight |
+
+## Breadcrumbs (Dropbar)
+
+| Key | Action |
+|-----|--------|
+| `<Space>dp` | Pick a breadcrumb |
+| `<Space>dn` | Open the current context menu |
+| `<Space>dN` | Jump to the start of this context, then its parent |
 
 ## Completion (blink.cmp)
 
@@ -229,5 +274,6 @@ CMP:      Tab=accept  S-Tab/Up/Down/C-p/C-n=select  C-Space=trigger  C-k=signatu
 FLASH:    s=jump  S=treesitter  r=remote
 SURROUND: ys=add  ds=delete  cs=change  S=visual
 MACROS:   qa=record  @a=play
+CURSORS:  Q=toggle  zq*=word  zqn=search  Esc=clear  gQ=restore
 SPLITS:   C-h/j/k/l
 ```

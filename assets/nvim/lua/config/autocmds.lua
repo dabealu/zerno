@@ -5,32 +5,38 @@ local augroup = vim.api.nvim_create_augroup
 autocmd("TextYankPost", {
   group = augroup("highlight-yank", { clear = true }),
   callback = function()
-    vim.hl.on_yank({ timeout = 200 })
+    vim.hl.hl_op({ timeout = 200 })
   end,
 })
 
--- Format on save (Go: organize imports first, then format)
+-- Wait for import edits before formatting and writing the buffer.
+local function organize_imports(buf)
+  local method = "textDocument/codeAction"
+  for _, client in ipairs(vim.lsp.get_clients({ bufnr = buf, method = method })) do
+    local params = vim.lsp.util.make_range_params(0, client.offset_encoding)
+    params.context = { only = { "source.organizeImports" }, diagnostics = {} }
+    local response = client:request_sync(method, params, 1000, buf)
+    for _, action in ipairs(response and response.result or {}) do
+      if action.edit then
+        vim.lsp.util.apply_workspace_edit(action.edit, client.offset_encoding)
+      end
+      if action.command then
+        -- Servers may return a Command directly or nested in a CodeAction.
+        local command = type(action.command) == "table" and action.command or action
+        client:exec_cmd(command, { bufnr = buf })
+      end
+    end
+  end
+end
+
 autocmd("BufWritePre", {
   group = augroup("format-on-save", { clear = true }),
   pattern = { "*.go", "*.tf", "*.tfvars" },
-  callback = function()
-    if vim.bo.filetype == "go" then
-      local clients = vim.lsp.get_clients({ bufnr = 0 })
-      local position_encoding = clients[1] and clients[1].config.position_encoding or "utf-16"
-      local params = vim.lsp.util.make_range_params(0, position_encoding)
-      params.context = { only = { "source.organizeImports" } }
-      local result = vim.lsp.buf_request_sync(0, "textDocument/codeAction", params, 1000)
-      for _, res in pairs(result or {}) do
-        for _, action in pairs(res.result or {}) do
-          if action.edit then
-            vim.lsp.util.apply_workspace_edit(action.edit, position_encoding)
-          elseif action.command then
-            vim.lsp.buf.execute_command(action.command)
-          end
-        end
-      end
-    end
-    vim.lsp.buf.format({ bufnr = 0, async = false, timeout_ms = 3000 })
+  callback = function(args)
+    local ft = vim.bo[args.buf].filetype
+    if ft == "bigfile" then return end
+    if ft == "go" then organize_imports(args.buf) end
+    vim.lsp.buf.format({ bufnr = args.buf, async = false, timeout_ms = 3000 })
   end,
 })
 
@@ -57,16 +63,11 @@ autocmd("BufReadPost", {
   end,
 })
 
--- Enable treesitter highlighting for buffers that have a parser
-autocmd("FileType", {
-  group = augroup("treesitter-highlight", { clear = true }),
-  callback = function()
-    pcall(vim.treesitter.start)
-  end,
-})
-
 -- Auto-session: save/restore open buffers per project directory
 -- Sessions are stored in ~/.local/share/nvim/sessions/
+-- Decide at startup: :args and session restoration can change the argument list.
+if vim.fn.argc() > 0 then return end
+
 local session_dir = vim.fn.stdpath("data") .. "/sessions/"
 
 local function get_session_path()
@@ -79,6 +80,8 @@ end
 autocmd("VimLeavePre", {
   group = augroup("session-save", { clear = true }),
   callback = function()
+    -- :restart manages its own session; :restart! deliberately skips it.
+    if vim.startswith(vim.v.exitreason, "restart") then return end
     -- Only save if at least one real file buffer exists
     local has_file_buf = false
     for _, buf in ipairs(vim.api.nvim_list_bufs()) do
@@ -102,7 +105,7 @@ autocmd("VimEnter", {
   group = augroup("session-restore", { clear = true }),
   nested = true,
   callback = function()
-    if vim.fn.argc() > 0 then return end
+    if vim.v.startreason ~= "normal" then return end
     local session_file = get_session_path()
     if vim.fn.filereadable(session_file) == 1 then
       vim.cmd("silent! source " .. vim.fn.fnameescape(session_file))

@@ -3,7 +3,10 @@ vim.filetype.add({ extension = { gotmpl = "gotmpl" } })
 
 -- blink.cmp: autocompletion
 require("blink.cmp").setup({
-  keymap = { preset = "super-tab" },
+  keymap = {
+    preset = "super-tab",
+    ["<S-Tab>"] = { "select_prev", "snippet_backward", "fallback" },
+  },
   appearance = {
     nerd_font_variant = "mono",
   },
@@ -48,10 +51,11 @@ require("blink.cmp").setup({
   signature = { enabled = true },
 })
 
--- LSP server configurations (native vim.lsp.config API, Neovim 0.12+)
+-- Only override servers that need settings beyond nvim-lspconfig's defaults.
 vim.lsp.config("gopls", {
   settings = {
     gopls = {
+      hints = { parameterNames = true },
       analyses = {
         unusedparams = true,
         shadow = true,
@@ -94,14 +98,6 @@ vim.lsp.config("yamlls", {
   },
 })
 
--- Stubs for servers that need no custom config (Mason picks up from vim.lsp.config)
-vim.lsp.config("bashls", {})
-vim.lsp.config("jsonls", {})
-vim.lsp.config("terraformls", {})
-vim.lsp.config("pyright", {})
-vim.lsp.config("taplo", {})
-vim.lsp.config("marksman", {})
-
 -- Mason: auto-install and auto-enable LSP servers
 require("mason").setup()
 require("mason-lspconfig").setup({
@@ -133,9 +129,18 @@ vim.api.nvim_create_autocmd("LspAttach", {
     map("K", vim.lsp.buf.hover, "Hover documentation")
 
     -- LSP actions (leader group)
-    vim.keymap.set("n", "<leader>ln", vim.lsp.buf.rename, { buffer = event.buf, desc = "Rename symbol" })
-    vim.keymap.set("n", "<leader>la", vim.lsp.buf.code_action, { buffer = event.buf, desc = "Code action" })
-    vim.keymap.set("n", "<leader>le", vim.diagnostic.open_float, { buffer = event.buf, desc = "Show error details" })
-    vim.keymap.set("n", "<leader>lf", function() vim.lsp.buf.format({ async = false }) end, { buffer = event.buf, desc = "Format buffer" })
+    map("<leader>ln", vim.lsp.buf.rename, "Rename symbol")
+    map("<leader>la", vim.lsp.buf.code_action, "Code action")
+    map("<leader>le", vim.diagnostic.open_float, "Show error details")
+    map("<leader>lf", function() vim.lsp.buf.format({ async = false }) end, "Format buffer")
+
+    local client = vim.lsp.get_client_by_id(event.data.client_id)
+    if client and client:supports_method("textDocument/inlayHint", event.buf) then
+      map("<leader>tH", function()
+        local hints = vim.lsp.inlay_hint
+        local filter = { bufnr = event.buf }
+        hints.enable(not hints.is_enabled(filter), filter)
+      end, "Toggle inlay hints")
+    end
   end,
 })

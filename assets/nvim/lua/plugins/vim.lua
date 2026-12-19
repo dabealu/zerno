@@ -11,14 +11,16 @@ map("n", "<leader>vv", "<cmd>version<CR>", { desc = "Version info" })
 
 map("n", "<leader>vn", function() Snacks.picker.notifications() end, { desc = "Notification history" })
 
--- Disable bigfile mode for current buffer
+-- Restore normal FileType handling in place, including any unsaved edits.
 map("n", "<leader>vB", function()
-  vim.cmd("filetype detect")
-  vim.cmd("edit!")
-  vim.schedule(function()
-    pcall(vim.cmd, "LspStart")
-  end)
-  vim.notify("Bigfile mode disabled for this buffer", vim.log.levels.INFO)
+  if vim.bo.filetype ~= "bigfile" then return end
+  for _, win in ipairs(vim.fn.win_findbuf(vim.api.nvim_get_current_buf())) do
+    vim.fn.win_execute(win, "setlocal foldmethod< statuscolumn< wrap< cursorline<")
+  end
+  vim.b.completion = nil
+  vim.bo.filetype = vim.b.bigfile_ft or ""
+  vim.b.bigfile_ft = nil
+  require("gitsigns").attach()
 end, { desc = "Disable bigfile mode" })
 
 -- Open vim cheatsheet
