@@ -128,6 +128,7 @@ Treesitter scope (same indentation): `ii`, `ai`, `[i`, `]i`.
 | `zz` | Center screen |
 | `:w` / `:q` / `:wq` / `:q!` | Save / quit |
 | `ZR` / `:restart` | Restart Neovim and restore the session |
+| `:packupdate!` | Update all plugins immediately (or `:packupdate` to review first), then `:restart` |
 | `<Space>vB` | Leave big-file mode without reloading from disk |
 | `<Space>v?` | Open this cheatsheet |
 | `<Space>fT` | Find TODO, FIXME, HACK, NOTE, BUG and WARN markers across the project |

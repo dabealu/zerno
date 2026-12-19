@@ -177,6 +177,11 @@ Inside nvim:
 This fetches new commits, shows a changelog.
 The local lockfile is automatically updated with new commit hashes.
 
+Use `:packupdate!` to skip review and update all plugins immediately. If a
+plugin error blocks startup after a Neovim upgrade, press Enter and run
+`:packupdate!`, then `:restart` (or from a shell:
+`nvim --headless "+packupdate!" +qa`).
+
 ### Update a single plugin
 
 ```vim
