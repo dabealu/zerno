@@ -919,6 +919,7 @@ func installUtils() task.Task {
 			for src, bin := range map[string]string{
 				"files/brightness-control.py": "brightness-control",
 				"files/translate.py":          "translate",
+				"files/ocn.py":                "ocn",
 			} {
 				dst := filepath.Join(systemBinDir, bin)
 				if err := assets.Restore(src, dst); err != nil {
