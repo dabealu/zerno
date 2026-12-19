@@ -8,7 +8,7 @@ Enable in `~/.zerno/parameters.json`:
   "Steam": true
 ...
 ```
-Then run `sudo zerno install-full`.
+Then run `sudo zerno sync` (or set `Steam` to true with `zerno config` and save).
 
 GPU vendor is auto-detected from sysfs (AMD `0x1002`, Intel `0x8086`; discrete
 AMD preferred over Intel iGPU). NVIDIA is not supported yet — see [NVIDIA](#nvidia-manual-setup) below.

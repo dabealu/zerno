@@ -7,8 +7,8 @@ Zerno is a Go tool for automated Arch Linux installation with Sway window manage
 ## Key Features
 
 - **Standalone binary** - all configs/templates embedded via `//go:embed`
-- **Two-phase installation** - `install-base` (Phase 1, chroot) + `install-full` (Phase 2, after reboot)
-- **Re-run `install-full` to sync** - re-running Phase 2 syncs configs and packages
+- **Two-phase installation** - `bootstrap` (b, one-time destructive install from ArchISO) + `sync` (s, after reboot, repeatable)
+- **Re-run `sync` to apply changes** - `config` (c) is the only command that creates or edits settings; `bootstrap` and `sync` consume saved JSON and never open the editor
 - **No repo required during install** - binary is self-contained
 
 ## Key Packages
@@ -30,20 +30,41 @@ Contains function to perform operations with files and run commands
   package installs are never partial upgrades (unsupported in Arch; a `-Sy`
   install once pulled a freshly-rebuilt `nodejs` that required a newer `ada`,
   breaking node mid-install). Freshness is guaranteed by the `upgrade_system`
-  task at the start of `install-full` running `pacman -Syu --noconfirm`, so all
+  task at the start of `sync` running `pacman -Syu --noconfirm`, so all
   later installs operate on a synced, consistent system. Flag-driven installs
   (e.g. `steam()`, `qemu()`) also assume a recently synced system.
-- Exception: `update_archlinux_keyring` in `install-base` runs `pacman -Sy`
+- Exception: `update_archlinux_keyring` in `bootstrap` runs `pacman -Sy`
   directly - it runs on the disposable live ArchISO (nothing installed, no
   partial-upgrade hazard), where the frozen ISO database would otherwise pin
   an archlinux-keyring version the mirrors no longer carry and fail outright.
+- `RunCmd`/`RunCmdIn` redact values passed with `--passphrase` (including
+  `--passphrase=...`) from command logs, returned failure output and errors,
+  while leaving the actual command arguments unchanged.
 
 ### internal/config
 
-Config struct and loading. Saved to `parameters.json` in the user's `.zerno/`
-dir (`~/.zerno/parameters.json` when run as root via sudo; `/root/.zerno/parameters.json`
-when running in a direct root shell like the live ArchISO, so Phase 1 writes it
-onto the installed disk for Phase 2 to pick up).
+Config struct, validation, defaults, detection and atomic saving. Saved to
+`parameters.json` in the user's `.zerno/` dir (`~/.zerno/parameters.json` when
+run as root via sudo; `/root/.zerno/parameters.json` when running in a direct
+root shell like the live ArchISO, so bootstrap writes it onto the installed disk
+for sync to pick up). `zerno config` is the only editor/writer path;
+`LoadForEdit()` decodes without field validation so invalid values can be fixed
+in the editor, while malformed JSON/read errors preserve the file.
+`Config.String()` and `--show` render any nonempty WiFi password as the fixed
+`********` mask (`config.MaskedPassword`); actual saved JSON/arguments stay
+intact. Saves validate common fields and atomically replace the file via a
+same-directory temp file with mode `0640`, preserving existing ownership (or
+SUDO_USER ownership for new files as root).
+
+### internal/ui
+
+Numbered terminal config editor (`zerno config`): 80×24 ASCII dashboard with
+stable field numbers 1–14, text/menu editors, `systemd-ask-password` masked
+Wi-Fi input, ANSI clear/home + muted/green/yellow/red styling on capable
+terminals, plain text for `TERM=dumb`, no color for `NO_COLOR`, and paged
+scrolling for small terminals. No raw mode or third-party dependencies.
+Rendering is separate from config/install logic; reader/writer/password
+prompts are injectable for tests.
 
 ## Code Conventions
 
@@ -94,16 +115,23 @@ not root). `--no-install` just builds so callers (e.g. `build-iso`,
 
 | Command | Alias | Description |
 |---------|-------|-------------|
-| install-base | b | (Phase 1) Run base system installation (chroot stage) |
-| install-full | i | (Phase 2) Desktop/full installation (after reboot, re-run to sync) |
+| config | c | Edit installation settings (`--show` masked view, `--validate` common checks) |
+| bootstrap | b | One-time destructive install from ArchISO: wipes selected disk and installs base system (chroot stage) |
+| sync | s | After reboot, install desktop and apply saved settings; repeat after `config` edits |
 | build-iso | m | Create iso with zerno bin included |
 | boot-dev | f | Format device creating storage and boot partitions |
 | version | v | Print version and exit |
 | readme | r | Print embedded README.md to stdout |
 
+Missing/malformed/invalid config fails before any install task with
+the path, reason and `Run zerno config`; malformed JSON must be repaired
+manually. `bootstrap` preflight requires root, UEFI and an existing physical
+target disk matching the partition fields; `sync` requires root and an existing
+configured user with matching UID/GID (diskless configs are allowed).
+
 Steam and QEMU are no longer separate commands - they are `Steam`/`Qemu` bool
 config params (default false), installed by the `steam()`/`qemu()` tasks during
-`install-full` when enabled.
+`sync` when enabled.
 
 ## Testing
 
@@ -121,7 +149,7 @@ argv element. Do NOT implement without discussing design first.
 
 ## Neovim Config
 
-Neovim configuration is in `assets/nvim/` (embedded, deployed via `install-full`).
+Neovim configuration is in `assets/nvim/` (embedded, deployed via `sync`).
 See [vim.md](vim.md) for plugin docs, keybindings, and [vim-cheatsheet.md](vim-cheatsheet.md) for a quick reference.
 
 ## Boot Architecture
@@ -149,8 +177,8 @@ Power on → firmware → systemd-boot on ESP → menu →
 ### Kernel cmdline
 - Stored in `/etc/kernel/cmdline` (not `/etc/default/grub`)
 - Baked into the UKI by mkinitcpio's `systemd` hook
-- Base install writes: `loglevel=6 root=UUID=...` (Phase 1)
-- Phase 2 `hibernation()` only rebuilds the UKI — no resume params needed; systemd writes `HibernateLocation` EFI variable automatically on `systemctl hibernate`
+- `bootstrap` writes: `loglevel=6 root=UUID=...`
+- `sync` `hibernation()` only rebuilds the UKI — no resume params needed; systemd writes `HibernateLocation` EFI variable automatically on `systemctl hibernate`
 - Future LUKS: add `rd.luks.name=...` from a separate task
 
 ### mkinitcpio hooks
@@ -162,27 +190,27 @@ HOOKS=(base systemd autodetect microcode modconf kms keyboard sd-vconsole block 
 - `microcode` loads CPU microcode updates early (no-op if intel-ucode/amd-ucode not installed)
 - `sd-vconsole` manages console font/keymap via systemd (reads `/etc/vconsole.conf`)
 - `sd-encrypt` for future LUKS support (no-op when no encrypted volumes configured)
-- **Source of truth**: the upstream [mkinitcpio.conf](https://github.com/archlinux/mkinitcpio/blob/master/mkinitcpio.conf) contains commented examples; our list is the "systemd + encrypted root" example verbatim. When Arch changes hooks, it'll be front-page news. Review the constant `initramfsHooks` in `base.go` against upstream source once in a while.
+- **Source of truth**: the upstream [mkinitcpio.conf](https://github.com/archlinux/mkinitcpio/blob/master/mkinitcpio.conf) contains commented examples; our list is the "systemd + encrypted root" example verbatim. When Arch changes hooks, it'll be front-page news. Review the constant `initramfsHooks` in `bootstrap.go` against upstream source once in a while.
 
 ### UKI fallback strategy
 - Initial install: two UKIs — `arch-linux.efi` (current stable) and
   `arch-linux-lts.efi` (LTS stream), both present from the first boot
 - `linux-lts` ships the same mkinitcpio template as `linux`, but the
-  Linux packages' generated preset never sets `default_uki`, so Phase 1
+  Linux packages' generated preset never sets `default_uki`, so `bootstrap`
   writes its own `/etc/mkinitcpio.d/linux-lts.preset` (explicit
   `default_uki=/efi/EFI/Linux/arch-linux-lts.efi`) after pacstrapping
   `linux-lts`, and runs `mkinitcpio -p linux-lts` so that the UKI exists
 - LTS vs stable diverging rarely: a hardware regression introduced in
   stable's current cycle usually hasn't reached the LTS stream, so the
   LTS boot entry survives the breakage
-- Re-running `zerno i` preserves/upgrades both kernels through pacman +
+- Re-running `zerno sync` preserves/upgrades both kernels through pacman +
   mkinitcpio's own PostTransaction hooks
 
 ### Secure Boot (opt-in via `SecureBoot` config param, default false)
 - disabled: zero footprint — sbctl not installed, no keys; sbctl's pacman/mkinitcpio
   hooks ship inside the package, so they are absent too
-- enabled: Phase 1 `secureBootSign()` pacstraps sbctl into the target itself
-  (all SB setup behind one gate) and signs bootloader copies + UKI; Phase 2
+- enabled: `bootstrap` `secureBootSign()` pacstraps sbctl into the target itself
+  (all SB setup behind one gate) and signs bootloader copies + UKI; `sync`
   `secureBoot()` ensures the package, creates keys when missing, keeps all EFI
   binaries signed (`sign -s`, idempotent), hard-errors with fix hints on signing
   failure, prints the activation checklist
@@ -207,18 +235,18 @@ iwd (WiFi daemon) ─── systemd-networkd ─── systemd-resolved
 - **systemd-networkd** — handles IP configuration (DHCP) for all interfaces. WiFi matched by `Type=wlan` (agnostic to interface name), ethernet matched by `Name=enp*` (predictable naming).
 - **systemd-resolved** — DNS resolution with systemd-resolved configs.
 
-### Phase 1 (ArchISO)
+### Bootstrap (ArchISO)
 
 - Uses `iwctl` directly — ArchISO ships iwd pre-installed and running (no separate service management needed).
-- `wifiConnect()` in `base.go`: `iwctl --passphrase <password> station <dev> connect <ssid>` (SSID passed as a single argv element via `steps.RunCmd`/`exec.Command` — no shell, so spaces inside an SSID need no quoting; iwctl rejects lowercase-quoted names as invalid network name chars)
+- `wifiConnect()` in `bootstrap.go`: `iwctl --passphrase <password> station <dev> connect <ssid>` (SSID passed as a single argv element via `steps.RunCmd`/`exec.Command` — no shell, so spaces inside an SSID need no quoting; iwctl rejects lowercase-quoted names as invalid network name chars)
 
-### Phase 2 (installed system)
+### Sync (installed system)
 
-- `network()` in `full.go` writes a `.network` file:
+- `network()` in `sync.go` writes a `.network` file:
   - **WiFi**: `10-wlan.network` with `[Match] Type=wlan`, `DHCP=yes`, `IgnoreCarrierLoss=3s`.
   - **Ethernet**: `0-eth-dhcp.network` (fixed filename) with `[Match] Name={cfg.NetDev}`.
-- `wifiSetup()` in `full.go` drives the connection through `iwd` itself via
-  `iwctl --passphrase ... station <dev> connect <ssid>` (same mechanism as Phase 1
+- `wifiSetup()` in `sync.go` drives the connection through `iwd` itself via
+  `iwctl --passphrase ... station <dev> connect <ssid>` (same mechanism as `bootstrap`
   `wifiConnect()`), so **iwd generates and owns the profile** in `/var/lib/iwd/`
   (PreSharedKey/SAE state, AutoConnect) by actually authenticating - never a
   hand-written `.psk`. Also restores `/etc/iwd/main.conf`, enables iwd and
@@ -227,8 +255,8 @@ iwd (WiFi daemon) ─── systemd-networkd ─── systemd-resolved
   netdev briefly vanished - the drop-in's device-unit `After=` waits 90s on a
   missing device and the ExecStartPre `ip link set wlan0 up` fails).
 - Connect policy is **skip-if-online, fail-fast when offline**: `wifiSetup()` (and
-  Phase 1 `wifiConnect()`) only attempt the configured SSID when no default
-  route exists - re-running `zerno i` on a hotel/office network with a working
+  `bootstrap` `wifiConnect()`) only attempt the configured SSID when no default
+  route exists - re-running `zerno sync` on a hotel/office network with a working
   uplink must not yank it to try credentials for a home SSID that is out of
   range. Once offline, connecting goes through the **shared `connectWifi()`**
   tail (forget stale profile, `iwctl ... connect`, wait for default route) and
@@ -257,11 +285,11 @@ iwd (WiFi daemon) ─── systemd-networkd ─── systemd-resolved
   opts out** of pinning: no drop-in is written (a stale one is removed), per-link
   DHCP-provided DNS wins, and systemd-resolved' compiled-in fallback servers
   (Quad9/Cloudflare/Google) cover links that provide none. Defaults are
-  materialized only at parameters.json generation (Prompt writes
+  materialized only at parameters.json generation (`config.NewDraft()` writes
   `DNSServersDefault` explicitly); Load() does no nil-defaulting, so an absent
   key on old files behaves as `[]` - update the live file when migrating.
 - **Per-connection DNS override**: don't edit the interface's `.network` file -
-  `network()` in full.go rewrites it verbatim on every `zerno i`. Persistent
+  `network()` in `sync.go` rewrites it verbatim on every `zerno sync`. Persistent
   per-link overrides go in a networkd drop-in, e.g.
   `/etc/systemd/network/10-wlan.network.d/override.conf` with `[Network] DNS=...`;
   zerno never touches `.d` dirs. Missing `DNS=` (or `[DHCPv4] UseDNS=yes`, the
@@ -274,8 +302,8 @@ iwd (WiFi daemon) ─── systemd-networkd ─── systemd-resolved
 
 | File | Purpose |
 |------|---------|
-| `internal/install/base.go` | Phase 1 `wifiConnect()` + `pacstrap()` |
-| `internal/install/full.go` | Phase 2 `network()` + `wifiSetup()` |
+| `internal/install/bootstrap.go` | Bootstrap (ArchISO) `wifiConnect()` + `pacstrap()` |
+| `internal/install/sync.go` | Sync (installed system) `network()` + `wifiSetup()` |
 | `internal/install/extra.go` | QEMU uplink |
 | `assets/files/iwd-main.conf` | iwd daemon config (`EnableNetworkConfiguration=false`, `NameResolvingService=systemd`) |
 | `assets/qemu/uplink.network` | QEMU bridge uplink template |
@@ -313,7 +341,7 @@ ghostty config, nvim colorscheme (see vim.md).
 
 ## Audio (soundSetup / WirePlumber)
 
-- `soundSetup()` in `full.go` installs pipewire/wireplumber/rtkit. rtkit gives audio
+- `soundSetup()` in `sync.go` installs pipewire/wireplumber/rtkit. rtkit gives audio
   threads realtime priority (SCHED_FIFO) via D-Bus - the standard ArchWiki path; do
   not use the `realtime` group instead. rtkit is D-Bus-activated: it starts on-demand
   when PipeWire first requests realtime scheduling and manages its own lifetime, so

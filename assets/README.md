@@ -11,9 +11,11 @@ Options:
 
 ## Quick Start
 
-- Run `sudo zerno install-base` from Arch Linux live environment
-- Reboot into new system
-- Run `sudo zerno install-full`
+- ArchISO: `sudo zerno config`, review settings and press `s` to save.
+- `sudo zerno bootstrap` — **wipes the selected disk** and installs the base system.
+- Reboot, log in as the configured user, then run `sudo zerno sync` to install
+  the desktop and apply settings.
+- After changes: `zerno config`, then `sudo zerno sync`.
 
 ## Notes and Troubleshooting 
 
@@ -100,7 +102,7 @@ yay -Sy wev
 ```
 
 ### Neovim
-Neovim is installed during Phase 1 (base) and configured during Phase 2 (full).
+Neovim is installed during `bootstrap` and configured during `sync`.
 Config is embedded from `assets/nvim/`.
 See `vim.md` for detailed documentation, plugins, and keybindings.
 
@@ -110,7 +112,7 @@ Zerno uses systemd-boot with Unified Kernel Images (UKIs). Kernel cmdline is emb
 ### Secure Boot
 
 Secure Boot (SB) is **opt-in**, controlled by the `SecureBoot` parameter
-(asked during `install-base`, stored in `~/.zerno/parameters.json`).
+(set it with `zerno config` or edit `~/.zerno/parameters.json`).
 
 - `false` (default): nothing SB-related exists on the system — no sbctl package,
   no keys, no hooks. Zero footprint.
@@ -124,15 +126,15 @@ anything forged at power-on.
 
 #### Enabling (after install)
 ```bash
-# 1. set "SecureBoot": true in ~/.zerno/parameters.json
-sudo zerno i            # 2. installs sbctl, creates keys if missing, signs EFI files
+# 1. set Secure Boot to true in `zerno config`, then save
+sudo zerno sync         # 2. installs sbctl, creates keys if missing, signs EFI files
 sudo sbctl verify       # 3. every file must show ✓ before continuing
 # 4. reboot into firmware setup, enter Setup Mode (clear/delete existing SB keys)
 sudo sbctl enroll-keys -m   # 5. -m includes Microsoft certs, avoids OptionROM issues
 # 6. enable Secure Boot in firmware settings; recommended: also set a BIOS
 #    supervisor password - anyone with firmware setup access could just turn SB off
 ```
-`zerno install-full` prints this checklist too.
+`zerno sync` prints this checklist too.
 
 #### Disabling
 - firmware setup → Secure Boot → Disabled. Reversible: signed files stay signed,
@@ -145,13 +147,13 @@ sudo sbctl enroll-keys -m   # 5. -m includes Microsoft certs, avoids OptionROM i
 
 #### Troubleshooting
 - `sbctl status` — current Setup Mode / Secure Boot state.
-- `sbctl verify` — ✗ marks unsigned files; fix with `sudo zerno i` or `sudo sbctl sign-all`.
+- `sbctl verify` — ✗ marks unsigned files; fix with `sudo zerno sync` or `sudo sbctl sign-all`.
 - boot failure right after enabling: switch SB off in firmware, run `sbctl verify`,
   fix ✗ entries, retry. Not a brick — data is untouched by any of this.
 - lost/wiped keys (`/var/lib/sbctl` gone): `sudo sbctl create-keys`, then re-run
-  `sudo zerno i`; if old keys were already enrolled, replace them via Setup Mode +
+  `sudo zerno sync`; if old keys were already enrolled, replace them via Setup Mode +
   `enroll-keys -m`.
-- kernel updates and `install-full` re-runs re-sign automatically; UKIs must only
+- kernel updates and `sync` re-runs re-sign automatically; UKIs must only
   ever be regenerated through mkinitcpio.
 
 ### TODO

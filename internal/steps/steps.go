@@ -143,12 +143,17 @@ func ReadFile(path string) (string, error) {
 
 // errorLogFile collects full output of failed commands so the returned error
 // can stay short while details remain available for debugging.
-const errorLogFile = "/tmp/zerno-install.log"
+const (
+	errorLogFile     = "/tmp/zerno-install.log"
+	errorLogFileMode = 0640
+)
 
 // runFailure appends the failing command and its full output to the log file
 // and returns a compact error carrying the last output lines.
 func runFailure(label, out string, cause error) error {
-	if f, ferr := os.OpenFile(errorLogFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644); ferr == nil {
+	if f, ferr := os.OpenFile(errorLogFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, errorLogFileMode); ferr == nil {
+		// Enforce the mode even when the log already exists with looser permissions.
+		_ = f.Chmod(errorLogFileMode)
 		fmt.Fprintf(f, "\n=== %s ===\n$ %s\n%s\n", time.Now().Format("2006-01-02 15:04:05"), label, out)
 		f.Close()
 	}
@@ -167,25 +172,74 @@ func runFailure(label, out string, cause error) error {
 		label, cause, strings.Join(lines, " | "), errorLogFile)
 }
 
+// commandLabel formats a command for logs/errors while masking values passed
+// via --passphrase. The returned secrets are the unmodified values, used to
+// scrub command output as well. Actual exec arguments are never modified.
+func commandLabel(name string, args ...string) (label string, secrets []string) {
+	tokens := make([]string, 0, len(args)+1)
+	tokens = append(tokens, name)
+	tokens = append(tokens, args...)
+
+	display := make([]string, 0, len(tokens))
+	maskNext := false
+	for _, tok := range tokens {
+		if maskNext {
+			display = append(display, "********")
+			if tok != "" {
+				secrets = append(secrets, tok)
+			}
+			maskNext = false
+			continue
+		}
+		if tok == "--passphrase" {
+			display = append(display, tok)
+			maskNext = true
+			continue
+		}
+		if strings.HasPrefix(tok, "--passphrase=") {
+			val := strings.TrimPrefix(tok, "--passphrase=")
+			display = append(display, "--passphrase=********")
+			if val != "" {
+				secrets = append(secrets, val)
+			}
+			continue
+		}
+		display = append(display, tok)
+	}
+	return strings.Join(display, " "), secrets
+}
+
+func redactSecrets(s string, secrets []string) string {
+	for _, secret := range secrets {
+		if secret != "" {
+			s = strings.ReplaceAll(s, secret, "********")
+		}
+	}
+	return s
+}
+
 func RunCmd(name string, args ...string) (string, error) {
-	label := strings.Join(append([]string{name}, args...), " ")
+	label, secrets := commandLabel(name, args...)
 	log.Printf("cmd: %s", label)
 	out, err := exec.Command(name, args...).CombinedOutput()
 	if err != nil {
-		return string(out), runFailure(label, string(out), err)
+		safeOut := redactSecrets(string(out), secrets)
+		return safeOut, runFailure(label, safeOut, err)
 	}
 	return string(out), nil
 }
 
 // RunCmdIn runs a command with working directory dir (same semantics as RunCmd).
 func RunCmdIn(dir, name string, args ...string) (string, error) {
-	label := fmt.Sprintf("(in %s) %s", dir, strings.Join(append([]string{name}, args...), " "))
+	label, secrets := commandLabel(name, args...)
+	label = fmt.Sprintf("(in %s) %s", dir, label)
 	log.Printf("cmd: %s", label)
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return string(out), runFailure(label, string(out), err)
+		safeOut := redactSecrets(string(out), secrets)
+		return safeOut, runFailure(label, safeOut, err)
 	}
 	return string(out), nil
 }

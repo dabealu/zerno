@@ -19,7 +19,7 @@ import (
 // reload-safe: networkd is not restarted (that would drop the live link), the
 // new .network files are picked up via `networkctl reload` instead, and
 // libvirtd uses `start` (a no-op when already running) so re-runs of
-// install-full/sync are idempotent.
+// sync is idempotent.
 func qemu() task.Task {
 	return task.Task{
 		Name: "install_qemu_kvm",

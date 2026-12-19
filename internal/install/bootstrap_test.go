@@ -26,7 +26,7 @@ func TestRootPartitionPath(t *testing.T) {
 	}
 }
 
-func TestBaseKernelCmdline(t *testing.T) {
+func TestBootstrapKernelCmdline(t *testing.T) {
 	got := baseKernelCmdline("abc-123")
 	want := "loglevel=6 root=UUID=abc-123\n"
 	if got != want {

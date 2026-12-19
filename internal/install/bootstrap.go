@@ -14,7 +14,7 @@ import (
 	"zerno/internal/task"
 )
 
-func Base(cfg *config.Config) {
+func Bootstrap(cfg *config.Config) {
 	if err := task.RunTaskList([]task.Task{
 		task.RequireUser("root"),
 		requireUEFI(),
@@ -33,11 +33,11 @@ func Base(cfg *config.Config) {
 		bootloader(),
 		secureBootSign(),
 		migrateToChroot(),
-		task.Info("reboot and continue installation as root"),
+		task.Info("reboot, log in as the configured user, and run `sudo zerno sync`"),
 	}, cfg); err != nil {
 		// Clean-up mounted block devices
 		steps.RunCmd("umount", "-R", "/mnt")
-		log.Fatalf("base installation failed: %v", err)
+		log.Fatalf("bootstrap failed: %v", err)
 	}
 }
 

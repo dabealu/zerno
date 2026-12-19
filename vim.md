@@ -153,7 +153,7 @@ Completion appears automatically as you type, or on an LSP trigger such as `.`. 
 ### How vim.pack works
 
 Each entry has a `src` (GitHub URL) and an optional `version` range. Neovim
-prompts to install missing plugins. `zerno i` replaces the config directory,
+prompts to install missing plugins. `zerno sync` replaces the config directory,
 including the generated lockfile. On the next launch, `vim.pack` rebuilds the
 lockfile from installed revisions. A one-time "Repaired corrupted lock data"
 message is expected. Use `:packupdate` to fetch newer revisions within the
