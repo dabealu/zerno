@@ -109,7 +109,7 @@ func CreateISO() error {
 
 	uid := 1000
 	gid := 1000
-	if cfg, err := config.Load(); err == nil {
+	if cfg, _, exists, err := config.LoadForEdit(); err == nil && exists {
 		if cfg.UserID != 0 {
 			uid = cfg.UserID
 		}

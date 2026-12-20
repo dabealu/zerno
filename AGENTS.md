@@ -40,6 +40,10 @@ Contains function to perform operations with files and run commands
 - `RunCmd`/`RunCmdIn` redact values passed with `--passphrase` (including
   `--passphrase=...`) from command logs, returned failure output and errors,
   while leaving the actual command arguments unchanged.
+- Failed commands append their full output to `install.log` in the config
+  directory (`~/.zerno/install.log`, next to `parameters.json`), mode `0640`
+  with `O_NOFOLLOW`; the returned error carries the last output lines and the
+  log path.
 
 ### internal/config
 
@@ -48,13 +52,13 @@ Config struct, validation, defaults, detection and atomic saving. Saved to
 run as root via sudo; `/root/.zerno/parameters.json` when running in a direct
 root shell like the live ArchISO, so bootstrap writes it onto the installed disk
 for sync to pick up). `zerno config` is the only editor/writer path;
-`LoadForEdit()` decodes without field validation so invalid values can be fixed
-in the editor, while malformed JSON/read errors preserve the file.
-`Config.String()` and `--show` render any nonempty WiFi password as the fixed
-`********` mask (`config.MaskedPassword`); actual saved JSON/arguments stay
-intact. Saves validate common fields and atomically replace the file via a
-same-directory temp file with mode `0640`, preserving existing ownership (or
-SUDO_USER ownership for new files as root).
+`LoadForEdit()` is the only config reader and decodes without field validation
+so invalid values can be fixed in the editor, while malformed JSON/read errors
+preserve the file. `Config.String()` (used for the editor preview) renders any
+nonempty WiFi password as the fixed `********` mask (`config.MaskedPassword`);
+actual saved JSON/arguments stay intact. Saves validate common fields and
+atomically replace the file via a same-directory temp file with mode `0640`,
+preserving existing ownership (or SUDO_USER ownership for new files as root).
 
 ### internal/ui
 
@@ -63,14 +67,15 @@ showing the current/default value with hints, validates each answer and
 re-prompts on invalid input. Enter keeps the current value (except invalid
 loaded values, which must be fixed); EOF/Ctrl-D discards without writing. After
 all prompts succeed it prints a JSON preview and saves only after confirmation
-(Enter/y/yes saves, n/no cancels; Ctrl-C uses the terminal's normal interrupt).
-Wi-Fi passwords use `systemd-ask-password` masked input (Enter keeps, nonempty
-replaces) and previews use only `config.MaskedPassword`. Prompts lead with a
-green `>` marker and show current values in grey `[...]`; ANSI colors are used
-when `TERM` is neither empty nor `dumb` and `NO_COLOR` is unset. Input/output/
-password prompts are injectable for tests; config validation, detection and
-saving stay in `internal/config`. No full-screen rendering or third-party
-dependencies.
+(Enter/y/yes saves, n/no cancels, EOF cancels; Ctrl-C uses the terminal's
+normal interrupt). Wi-Fi passwords use `systemd-ask-password` masked input
+(Enter keeps, nonempty replaces); a password prompt failure aborts the editor
+with an error and saves nothing. Previews use only `config.MaskedPassword`.
+Prompts lead with a green `>` marker and show current values in grey `[...]`;
+ANSI colors are used when `TERM` is neither empty nor `dumb` and `NO_COLOR` is
+unset. Input/output/password prompts are injectable for tests; config
+validation, detection and saving stay in `internal/config`. No full-screen
+rendering or third-party dependencies.
 
 ## Code Conventions
 
@@ -121,7 +126,7 @@ not root). `--no-install` just builds so callers (e.g. `build-iso`,
 
 | Command | Alias | Description |
 |---------|-------|-------------|
-| config | c | Edit installation settings (`--show` masked view, `--validate` common checks) |
+| config | c | Edit installation settings |
 | bootstrap | b | One-time destructive install from ArchISO: wipes selected disk and installs base system (chroot stage) |
 | sync | s | After reboot, install desktop and apply saved settings; repeat after `config` edits |
 | build-iso | m | Create iso with zerno bin included |
@@ -293,7 +298,7 @@ iwd (WiFi daemon) ─── systemd-networkd ─── systemd-resolved
   DHCP-provided DNS wins, and systemd-resolved' compiled-in fallback servers
   (Quad9/Cloudflare/Google) cover links that provide none. Defaults are
   materialized only at parameters.json generation (`config.NewDraft()` writes
-  `DNSServersDefault` explicitly); Load() does no nil-defaulting, so an absent
+  `DNSServersDefault` explicitly); `LoadForEdit()` does no nil-defaulting, so an absent
   key on old files behaves as `[]` - update the live file when migrating.
 - **Per-connection DNS override**: don't edit the interface's `.network` file -
   `network()` in `sync.go` rewrites it verbatim on every `zerno sync`. Persistent

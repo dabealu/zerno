@@ -81,10 +81,6 @@ func RunConfig(draft *config.Config, opts Options) (saved bool, err error) {
 		}
 	}
 
-	if err := draft.Validate(); err != nil {
-		return false, fmt.Errorf("validate configuration: %w", err)
-	}
-
 	fmt.Fprintln(p.out, "\nConfiguration to save:")
 	fmt.Fprintln(p.out, draft.String())
 	fmt.Fprintln(p.out)

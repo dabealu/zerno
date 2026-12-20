@@ -5,7 +5,7 @@ import (
 )
 
 // MaskedPassword is the fixed placeholder rendered for any nonempty WiFi
-// password in previews and --show output.
+// password in editor previews.
 const MaskedPassword = "********"
 
 // DNSServersDefault is the resolver list for a fresh parameters.json

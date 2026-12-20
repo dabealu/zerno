@@ -229,7 +229,6 @@ func TestValidate(t *testing.T) {
 		{"wifi missing ssid", func(c *Config) { c.WiFiEnabled, c.WiFiSSID = true, "" }, "wifi SSID is required"},
 		{"governor required", func(c *Config) { c.CpuGovernor = "" }, "cpu governor is required"},
 		{"governor syntax", func(c *Config) { c.CpuGovernor = "userspace;rm" }, "invalid cpu governor"},
-		{"governor not offered", func(c *Config) { c.CpuGovernor = "definitely-not-a-governor" }, "invalid cpu governor"},
 		{"voice model", func(c *Config) { c.VoiceToText = "large" }, "invalid voice dictation model"},
 		{"swap negative", func(c *Config) { c.SwapSizePercent = -1 }, "invalid swap size"},
 		{"swap too large", func(c *Config) { c.SwapSizePercent = 101 }, "invalid swap size"},
@@ -257,12 +256,24 @@ func TestValidate(t *testing.T) {
 		t.Errorf("multiple problems not aggregated: %v", err)
 	}
 
+	cfg = validConfig()
+	cfg.CpuGovernor = "not-a-live-option"
+	if err := cfg.Validate(); err != nil {
+		t.Errorf("Validate() rejected syntactically valid governor: %v", err)
+	}
+
 	options := []string{"powersave", "performance"}
-	if err := ValidateCPUGovernor("powersave", options); err != nil {
+	if err := ValidateCPUGovernor("schedutil"); err != nil {
+		t.Errorf("syntax-valid governor rejected: %v", err)
+	}
+	if err := ValidateCPUGovernorChoice("powersave", options); err != nil {
 		t.Errorf("offered governor rejected: %v", err)
 	}
-	if err := ValidateCPUGovernor("schedutil", options); err == nil || !strings.Contains(err.Error(), "choose one of") {
+	if err := ValidateCPUGovernorChoice("schedutil", options); err == nil || !strings.Contains(err.Error(), "choose one of") {
 		t.Errorf("unoffered governor error = %v", err)
+	}
+	if err := ValidateCPUGovernorChoice("bad;rm", options); err == nil || !strings.Contains(err.Error(), "allowed") {
+		t.Errorf("unsafe governor error = %v", err)
 	}
 }
 
@@ -278,9 +289,6 @@ func TestParametersPathAndLoad(t *testing.T) {
 	if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
 		t.Errorf("LoadForEdit created missing file: %v", statErr)
 	}
-	if _, err := Load(); !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), path) {
-		t.Errorf("Load() missing error = %v, want os.ErrNotExist + path", err)
-	}
 
 	malformed := `{"Hostname": "broken"`
 	writeTestFile(t, path, malformed)
@@ -291,9 +299,6 @@ func TestParametersPathAndLoad(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(path); string(data) != malformed {
 		t.Errorf("malformed file modified: %q", data)
-	}
-	if _, err := Load(); !errors.Is(err, ErrInvalidJSON) || !strings.Contains(err.Error(), path) {
-		t.Errorf("Load() malformed error = %v", err)
 	}
 	writeTestFile(t, path, `{"Hostname": 5}`)
 	if _, _, _, err := LoadForEdit(); !errors.Is(err, ErrInvalidJSON) {
@@ -312,7 +317,7 @@ func TestParametersPathAndLoad(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid fields editable but rejected by Load", func(t *testing.T) {
+	t.Run("invalid fields editable", func(t *testing.T) {
 		home := setupConfigHome(t)
 		p := filepath.Join(home, ".zerno", "parameters.json")
 		writeTestFile(t, p, `{"Hostname":"","Username":"user","Timezone":"UTC","NetDev":"","WiFiEnabled":true}`)
@@ -323,10 +328,6 @@ func TestParametersPathAndLoad(t *testing.T) {
 		if err := cfg.Validate(); err == nil {
 			t.Fatal("invalid draft passed Validate")
 		}
-		if _, err := Load(); err == nil || !strings.Contains(err.Error(), p) ||
-			!strings.Contains(err.Error(), "hostname is required") {
-			t.Errorf("Load() error = %v, want path + reason", err)
-		}
 	})
 
 	t.Run("legacy optional keys", func(t *testing.T) {
@@ -334,9 +335,9 @@ func TestParametersPathAndLoad(t *testing.T) {
 		p := filepath.Join(home, ".zerno", "parameters.json")
 		raw := fmt.Sprintf(`{"BlockDevice":"sda","PartNum":2,"PartNumPrefix":"","Timezone":"UTC","Hostname":"legacyhost","Username":"legacyuser","UserID":1000,"UserGID":1000,"NetDev":"enp0s3","CpuGovernor":%q}`, validConfig().CpuGovernor)
 		writeTestFile(t, p, raw)
-		cfg, err := Load()
-		if err != nil {
-			t.Fatalf("Load() legacy error = %v", err)
+		cfg, _, exists, err := LoadForEdit()
+		if err != nil || !exists {
+			t.Fatalf("LoadForEdit legacy = exists:%v err:%v", exists, err)
 		}
 		if cfg.SecureBoot || cfg.Steam || cfg.Qemu || cfg.WiFiEnabled ||
 			cfg.DnsServers != nil || cfg.SwapSizePercent != 0 ||

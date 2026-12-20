@@ -223,8 +223,7 @@ func promptWiFi(p *prompter, cfg *config.Config) error {
 	}
 	result, err := p.pw(p.promptLabel("WiFi password", current, ""))
 	if err != nil {
-		p.printError(fmt.Errorf("password prompt failed: %w", err))
-		return nil
+		return fmt.Errorf("WiFi password prompt failed: %w", err)
 	}
 	// Enter at the helper returns an empty value: keep the current password.
 	if result != "" {
@@ -279,7 +278,7 @@ func promptGovernor(p *prompter, cfg *config.Config) error {
 	options := p.detect.governorOptions()
 	hint := fmt.Sprintf("options: %s", strings.Join(options, ", "))
 	return p.askText("CPU governor", hint, &cfg.CpuGovernor, func(v string) error {
-		return config.ValidateCPUGovernor(v, options)
+		return config.ValidateCPUGovernorChoice(v, options)
 	})
 }
 

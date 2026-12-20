@@ -3,6 +3,7 @@ package steps
 import (
 	"bufio"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -502,13 +503,18 @@ func TestReadLine(t *testing.T) {
 	t.Cleanup(func() { stdin = old })
 
 	stdin = bufio.NewReader(strings.NewReader("  hello  \n"))
-	if got := ReadLine(); got != "hello" {
-		t.Errorf("ReadLine() = %q, want %q", got, "hello")
+	if got, err := ReadLine(); err != nil || got != "hello" {
+		t.Errorf("ReadLine() = %q, %v, want %q", got, err, "hello")
 	}
 
 	stdin = bufio.NewReader(strings.NewReader("no newline"))
-	if got := ReadLine(); got != "no newline" {
-		t.Errorf("ReadLine() without trailing newline = %q, want %q", got, "no newline")
+	if got, err := ReadLine(); err != nil || got != "no newline" {
+		t.Errorf("ReadLine() without trailing newline = %q, %v, want %q", got, err, "no newline")
+	}
+
+	stdin = bufio.NewReader(strings.NewReader(""))
+	if got, err := ReadLine(); !errors.Is(err, io.EOF) || got != "" {
+		t.Errorf("ReadLine() at EOF = %q, %v, want empty, io.EOF", got, err)
 	}
 }
 
@@ -527,9 +533,16 @@ func TestAskConfirmation_YesNoLoop(t *testing.T) {
 	if AskConfirmation("?") {
 		t.Error("AskConfirmation() should return false for n")
 	}
+
+	// EOF aborts instead of retrying forever
+	stdin = bufio.NewReader(strings.NewReader(""))
+	if AskConfirmation("?") {
+		t.Error("AskConfirmation() should return false for EOF")
+	}
 }
 
 func TestRunFailure(t *testing.T) {
+	logPath := isolateErrorLog(t)
 	cause := errors.New("exit status 1")
 	err := runFailure("pacman -S --needed nginx", "error: target not found: nginx\n", cause)
 	if err == nil {
@@ -541,5 +554,16 @@ func TestRunFailure(t *testing.T) {
 	}
 	if !strings.Contains(msg, "target not found") {
 		t.Errorf("error should contain last output line: %v", msg)
+	}
+	if !strings.Contains(msg, logPath) {
+		t.Errorf("error should contain log path %s: %v", logPath, msg)
+	}
+	data, readErr := os.ReadFile(logPath)
+	if readErr != nil || !strings.Contains(string(data), "$ pacman -S --needed nginx") ||
+		!strings.Contains(string(data), "target not found") {
+		t.Errorf("failure log = %q, %v", data, readErr)
+	}
+	if info, statErr := os.Stat(logPath); statErr != nil || info.Mode().Perm() != 0640 {
+		t.Errorf("failure log mode = %v, %v, want 0640", info, statErr)
 	}
 }

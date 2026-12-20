@@ -106,14 +106,24 @@ func ValidateDisk(dev string, partNum int, prefix string) error {
 	return p.err()
 }
 
-// ValidateCPUGovernor checks that a CPU governor is set and is one of the
-// offered kernel options.
-func ValidateCPUGovernor(v string, options []string) error {
+// ValidateCPUGovernor checks that a CPU governor is set and syntactically
+// valid. Whether the kernel currently offers it is checked by the editor and
+// handled with a safe fallback when applying settings.
+func ValidateCPUGovernor(v string) error {
 	if v == "" {
 		return errors.New("cpu governor is required")
 	}
 	if !cpuGovernorRe.MatchString(v) {
 		return fmt.Errorf("invalid cpu governor %q: allowed: letters, digits, '_', '-'", v)
+	}
+	return nil
+}
+
+// ValidateCPUGovernorChoice checks syntax plus membership in the live options
+// offered by the machine.
+func ValidateCPUGovernorChoice(v string, options []string) error {
+	if err := ValidateCPUGovernor(v); err != nil {
+		return err
 	}
 	if !slices.Contains(options, v) {
 		return fmt.Errorf("invalid cpu governor %q: choose one of %v", v, options)
@@ -198,7 +208,7 @@ func (c *Config) Validate() error {
 	if c.WiFiEnabled {
 		p.add(ValidateWiFiSSID(c.WiFiSSID))
 	}
-	p.add(ValidateCPUGovernor(c.CpuGovernor, GovernorOptions()))
+	p.add(ValidateCPUGovernor(c.CpuGovernor))
 	p.add(ValidateVoiceToText(c.VoiceToText))
 	p.add(ValidateSwapPercent(c.SwapSizePercent))
 	p.add(ValidateDNSServers(c.DnsServers))

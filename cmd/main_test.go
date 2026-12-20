@@ -121,7 +121,8 @@ func TestHelpAndUnknownCommands(t *testing.T) {
 	if code != 0 || errOut != "" {
 		t.Fatalf("code=%d stderr=%q", code, errOut)
 	}
-	mustContain(t, out, "config", "bootstrap", "sync", "build-iso", "boot-dev", "version", "readme", "--show", "--validate")
+	mustContain(t, out, "config", "bootstrap", "sync", "build-iso", "boot-dev", "version", "readme")
+	mustNotContain(t, out, "--show", "--validate")
 	mustNotContain(t, out, "install-base", "install-full", "i alias", "qemu", "steam", "update-bin", "repo-pull")
 	for _, args := range [][]string{{}, {"-h"}} {
 		if code, out, errOut := invoke(args, "", d); code != 0 || errOut != "" || !strings.Contains(out, "available commands:") {
@@ -132,67 +133,6 @@ func TestHelpAndUnknownCommands(t *testing.T) {
 	mustContain(t, errOut, "unknown command", "available commands:")
 	if code == 0 || out != "" {
 		t.Errorf("unknown command code=%d out=%q", code, out)
-	}
-}
-
-func TestConfigShowAndValidate(t *testing.T) {
-	d := testDeps()
-	home := setupHome(t)
-	content := configJSON(t, func(c *config.Config) {
-		c.WiFiEnabled, c.WiFiSSID, c.WiFiPassword = true, "HomeNet", "secret123"
-	})
-	path := writeConfigFile(t, home, content)
-	code, out, errOut := invoke([]string{"config", "--show"}, "", d)
-	if code != 0 || errOut != "" {
-		t.Fatalf("show code=%d stderr=%q", code, errOut)
-	}
-	mustContain(t, out, `"WiFiPassword": "`+config.MaskedPassword+`"`, `"Hostname": "dhost"`)
-	mustNotContain(t, out, "secret123", "zerno configuration")
-	if readFile(t, path) != content {
-		t.Error("--show modified config")
-	}
-
-	code, out, errOut = invoke([]string{"config", "--validate"}, "q\n", d)
-	if code != 0 || errOut != "" {
-		t.Fatalf("validate code=%d stderr=%q", code, errOut)
-	}
-	mustContain(t, out, path, "is valid")
-	mustNotContain(t, out, "zerno configuration")
-	if readFile(t, path) != content {
-		t.Error("--validate modified config")
-	}
-
-	invalid := configJSON(t, func(c *config.Config) { c.Hostname = "" })
-	writeConfigFile(t, home, invalid)
-	code, out, errOut = invoke([]string{"config", "--validate"}, "q\n", d)
-	mustContain(t, errOut, path, "hostname is required", "Run zerno config")
-	if code == 0 || out != "" || readFile(t, path) != invalid {
-		t.Errorf("invalid validate code=%d out=%q modified=%v", code, out, readFile(t, path) != invalid)
-	}
-
-	// Missing and malformed files are never prompted for, created or overwritten.
-	missing := setupHome(t)
-	code, out, errOut = invoke([]string{"config", "--show"}, "q\n", d)
-	mustContain(t, errOut, configPath(missing), "configuration not found")
-	if code == 0 || out != "" {
-		t.Errorf("missing --show code=%d out=%q", code, out)
-	}
-	code, out, errOut = invoke([]string{"config", "--validate"}, "", d)
-	mustContain(t, errOut, configPath(missing), "Run zerno config")
-	if code == 0 || out != "" {
-		t.Errorf("missing validate code=%d out=%q", code, out)
-	}
-	if _, err := os.Stat(configPath(missing)); !os.IsNotExist(err) {
-		t.Errorf("missing config created: %v", err)
-	}
-	for _, args := range [][]string{{"config", "--show"}, {"config", "--validate"}} {
-		badHome := setupHome(t)
-		badPath := writeConfigFile(t, badHome, `{"Hostname":`)
-		code, out, errOut := invoke(args, "q\n", d)
-		mustContain(t, errOut, badPath, "invalid JSON", "manually")
-		if code == 0 || out != "" || readFile(t, badPath) != `{"Hostname":` {
-			t.Errorf("%v malformed code=%d out=%q modified=%v", args, code, out, readFile(t, badPath) != `{"Hostname":`)
-		}
 	}
 }
 
@@ -274,8 +214,11 @@ func TestConfigEditCommand(t *testing.T) {
 	if _, err := os.Stat(configPath(errHome)); !os.IsNotExist(err) {
 		t.Errorf("editor error created config: %v", err)
 	}
-	for _, args := range [][]string{{"config", "--bogus"}, {"config", "--show", "extra"}} {
-		if code, out, errOut := invoke(args, "", d); code != 2 || out != "" || errOut == "" {
+	for _, args := range [][]string{
+		{"config", "extra"}, {"bootstrap", "extra"}, {"sync", "extra"},
+		{"build-iso", "extra"}, {"version", "extra"}, {"readme", "extra"},
+	} {
+		if code, out, errOut := invoke(args, "", d); code != 2 || out != "" || !strings.Contains(errOut, "usage: zerno ") {
 			t.Errorf("usage args %v: code=%d out=%q stderr=%q", args, code, out, errOut)
 		}
 	}
@@ -429,8 +372,12 @@ func TestMiscCommands(t *testing.T) {
 
 	for _, cmd := range []string{"boot-dev", "f"} {
 		code, out, errOut := invoke([]string{cmd}, "", d)
-		if code == 0 || errOut != "" || !strings.Contains(out, "available commands:") {
+		if code != 2 || out != "" || !strings.Contains(errOut, "usage: zerno boot-dev <dev> <iso>") {
 			t.Errorf("%s missing args: code=%d out=%q stderr=%q", cmd, code, out, errOut)
+		}
+		code, out, errOut = invoke([]string{cmd, "/dev/sdb", "out.iso", "extra"}, "", d)
+		if code != 2 || out != "" || !strings.Contains(errOut, "usage: zerno boot-dev") {
+			t.Errorf("%s extra args: code=%d out=%q stderr=%q", cmd, code, out, errOut)
 		}
 	}
 	var dev, iso string

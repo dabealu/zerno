@@ -53,19 +53,3 @@ func LoadForEdit() (cfg *Config, path string, exists bool, err error) {
 	}
 	return &loaded, path, true, nil
 }
-
-// Load reads, decodes and validates the saved configuration for installation
-// commands.
-func Load() (*Config, error) {
-	cfg, path, exists, err := LoadForEdit()
-	if err != nil {
-		return nil, err
-	}
-	if !exists {
-		return nil, fmt.Errorf("configuration not found at %s: %w", path, os.ErrNotExist)
-	}
-	if err := cfg.Validate(); err != nil {
-		return nil, fmt.Errorf("invalid configuration at %s: %w", path, err)
-	}
-	return cfg, nil
-}

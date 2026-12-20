@@ -42,7 +42,7 @@ func defaultDeps() deps {
 
 func printHelp(w io.Writer) {
 	fmt.Fprint(w, `available commands:
-  c, config                edit installation settings (--show, --validate)
+  c, config                edit installation settings
   b, bootstrap             from ArchISO: wipe selected disk and install base system
   s, sync                  install desktop and apply settings
   m, build-iso             create iso with zerno bin included
@@ -64,15 +64,27 @@ func run(args []string, in io.Reader, out, errOut io.Writer, d deps) int {
 
 	switch args[0] {
 	case "c", "config":
-		return runConfigCommand(args[1:], in, out, errOut, d)
+		if code := requireNoArgs(args, "config", errOut); code != 0 {
+			return code
+		}
+		return runConfigCommand(in, out, errOut, d)
 
 	case "b", "bootstrap":
+		if code := requireNoArgs(args, "bootstrap", errOut); code != 0 {
+			return code
+		}
 		return runInstall("bootstrap", d.validateBootstrap, d.runBootstrap, errOut)
 
 	case "s", "sync":
+		if code := requireNoArgs(args, "sync", errOut); code != 0 {
+			return code
+		}
 		return runInstall("sync", d.validateSync, d.runSync, errOut)
 
 	case "m", "build-iso":
+		if code := requireNoArgs(args, "build-iso", errOut); code != 0 {
+			return code
+		}
 		if err := d.createISO(); err != nil {
 			fmt.Fprintf(errOut, "error: %v\n", err)
 			return 1
@@ -80,9 +92,9 @@ func run(args []string, in io.Reader, out, errOut io.Writer, d deps) int {
 		return 0
 
 	case "f", "boot-dev":
-		if len(args) < 3 {
-			printHelp(out)
-			return 1
+		if len(args) != 3 {
+			fmt.Fprintln(errOut, "usage: zerno boot-dev <dev> <iso>")
+			return 2
 		}
 		if err := d.formatDevice(args[1], args[2]); err != nil {
 			fmt.Fprintf(errOut, "error: %v\n", err)
@@ -91,10 +103,16 @@ func run(args []string, in io.Reader, out, errOut io.Writer, d deps) int {
 		return 0
 
 	case "v", "version":
+		if code := requireNoArgs(args, "version", errOut); code != 0 {
+			return code
+		}
 		fmt.Fprintln(out, version)
 		return 0
 
 	case "r", "readme":
+		if code := requireNoArgs(args, "readme", errOut); code != 0 {
+			return code
+		}
 		fmt.Fprint(out, assets.Readme())
 		return 0
 
@@ -105,17 +123,32 @@ func run(args []string, in io.Reader, out, errOut io.Writer, d deps) int {
 	}
 }
 
+// requireNoArgs rejects unexpected arguments so destructive commands never
+// silently ignore input that looks like a flag or an override.
+func requireNoArgs(args []string, name string, errOut io.Writer) int {
+	if len(args) == 1 {
+		return 0
+	}
+	fmt.Fprintf(errOut, "usage: zerno %s\n", name)
+	return 2
+}
+
+// reportConfigLoadError prints a config load failure and, for malformed JSON,
+// the one recovery hint that applies to every command.
+func reportConfigLoadError(errOut io.Writer, err error) {
+	fmt.Fprintf(errOut, "error: %v\n", err)
+	if errors.Is(err, config.ErrInvalidJSON) {
+		fmt.Fprintln(errOut, "The configuration file is not valid JSON. Repair the file manually, then run `zerno config`.")
+	}
+}
+
 // loadExistingConfig loads the saved configuration for commands that cannot
-// create one. readErrHint adds the generic recovery hint for non-JSON read
-// errors (install commands); malformed JSON already has a repair hint.
-func loadExistingConfig(errOut io.Writer, readErrHint bool) (*config.Config, string, bool) {
+// create one.
+func loadExistingConfig(errOut io.Writer) (*config.Config, string, bool) {
 	cfg, path, exists, err := config.LoadForEdit()
 	if err != nil {
-		fmt.Fprintf(errOut, "error: %v\n", err)
-		switch {
-		case errors.Is(err, config.ErrInvalidJSON):
-			fmt.Fprintln(errOut, "The configuration file is not valid JSON. Repair the file manually, then run `zerno config` to edit or validate the configuration.")
-		case readErrHint:
+		reportConfigLoadError(errOut, err)
+		if !errors.Is(err, config.ErrInvalidJSON) {
 			fmt.Fprintln(errOut, "Run zerno config to inspect or replace the configuration.")
 		}
 		return nil, path, false
@@ -127,29 +160,10 @@ func loadExistingConfig(errOut io.Writer, readErrHint bool) (*config.Config, str
 	return cfg, path, true
 }
 
-func runConfigCommand(args []string, in io.Reader, out, errOut io.Writer, d deps) int {
-	if len(args) > 1 {
-		fmt.Fprintln(errOut, "usage: zerno config [--show|--validate]")
-		return 2
-	}
-	if len(args) == 1 {
-		switch args[0] {
-		case "--show":
-			return runConfigShow(out, errOut)
-		case "--validate":
-			return runConfigValidate(out, errOut)
-		default:
-			fmt.Fprintf(errOut, "error: unknown config option %q\nusage: zerno config [--show|--validate]\n", args[0])
-			return 2
-		}
-	}
-
+func runConfigCommand(in io.Reader, out, errOut io.Writer, d deps) int {
 	cfg, path, exists, err := config.LoadForEdit()
 	if err != nil {
-		fmt.Fprintf(errOut, "error: %v\n", err)
-		if errors.Is(err, config.ErrInvalidJSON) {
-			fmt.Fprintln(errOut, "The configuration file is not valid JSON. Repair the file manually, then run `zerno config` to edit or validate the configuration.")
-		}
+		reportConfigLoadError(errOut, err)
 		return 1
 	}
 
@@ -183,30 +197,8 @@ func runConfigCommand(args []string, in io.Reader, out, errOut io.Writer, d deps
 	return 0
 }
 
-func runConfigShow(out, errOut io.Writer) int {
-	cfg, _, ok := loadExistingConfig(errOut, false)
-	if !ok {
-		return 1
-	}
-	fmt.Fprintln(out, cfg.String())
-	return 0
-}
-
-func runConfigValidate(out, errOut io.Writer) int {
-	cfg, path, ok := loadExistingConfig(errOut, false)
-	if !ok {
-		return 1
-	}
-	if err := cfg.Validate(); err != nil {
-		fmt.Fprintf(errOut, "invalid configuration at %s: %v\nRun zerno config to fix it.\n", path, err)
-		return 1
-	}
-	fmt.Fprintf(out, "configuration at %s is valid\n", path)
-	return 0
-}
-
 func runInstall(kind string, validate func(*config.Config) error, run func(*config.Config), errOut io.Writer) int {
-	cfg, path, ok := loadExistingConfig(errOut, true)
+	cfg, path, ok := loadExistingConfig(errOut)
 	if !ok {
 		return 1
 	}

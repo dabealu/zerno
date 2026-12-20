@@ -226,6 +226,7 @@ func TestRunShell_Echo(t *testing.T) {
 }
 
 func TestRunCmd_NotFound(t *testing.T) {
+	isolateErrorLog(t)
 	_, err := RunCmd("nonexistent_command_xyz_12345")
 	if err == nil {
 		t.Error("RunCmd() should return error for nonexistent command")
@@ -233,6 +234,7 @@ func TestRunCmd_NotFound(t *testing.T) {
 }
 
 func TestRunShell_InvalidCommand(t *testing.T) {
+	isolateErrorLog(t)
 	_, err := RunShell("exit 1")
 	if err == nil {
 		t.Error("RunShell() should return error for failing command")

@@ -229,6 +229,26 @@ func TestRunConfigCancelDiscardAndErrors(t *testing.T) {
 		}
 	})
 
+	t.Run("password prompt failure aborts without saving", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "parameters.json")
+		draft := validDraft()
+		draft.NetDevISO, draft.NetDev = "wlan0", "wlp2s0"
+		draft.WiFiEnabled, draft.WiFiSSID, draft.WiFiPassword = true, "HomeNet", "keepsecret"
+		pw := func(string) (string, error) { return "", errors.New("ask-password failed") }
+		saved, err, out := runFlow(t, draft, path, strings.Repeat("\n", 8), pw, nil)
+		if err == nil || saved || !strings.Contains(err.Error(), "ask-password failed") {
+			t.Fatalf("saved=%v err=%v out=%s", saved, err, out)
+		}
+		if cfg := draft; cfg.WiFiPassword != "keepsecret" {
+			t.Errorf("password modified: %q", cfg.WiFiPassword)
+		}
+		if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+			t.Errorf("password failure created config: %v", statErr)
+		}
+		mustContain(t, out, "WiFi SSID")
+		mustNotContain(t, out, "Configuration to save", "keepsecret")
+	})
+
 	t.Run("save failure returns error", func(t *testing.T) {
 		blocker := filepath.Join(t.TempDir(), "not-a-dir")
 		if err := os.WriteFile(blocker, []byte("x"), 0644); err != nil {
@@ -674,12 +694,15 @@ func TestPromptWiFi(t *testing.T) {
 
 	cfg = validDraft()
 	cfg.WiFiEnabled, cfg.WiFiSSID, cfg.WiFiPassword = true, "HomeNet", "oldpass"
-	out = prompt(t, "\n", testDetection(), func(string) (string, error) {
+	p, outBuf := prompterFor("\n", testDetection(), func(string) (string, error) {
 		return "", errors.New("operation cancelled")
-	}, promptWiFi, cfg)
+	})
+	err := promptWiFi(p, cfg)
+	if err == nil || !strings.Contains(err.Error(), "operation cancelled") {
+		t.Errorf("helper error = %v", err)
+	}
 	eq(t, "helper error password", cfg.WiFiPassword, "oldpass")
-	mustContain(t, out, "password prompt failed", "operation cancelled")
-	mustNotContain(t, out, "oldpass")
+	mustNotContain(t, outBuf.String(), "oldpass")
 }
 
 func TestPromptGovernor(t *testing.T) {

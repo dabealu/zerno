@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -432,9 +433,6 @@ func swap() task.Task {
 
 			// 0 explicitly disables swap (and hibernation).
 			pct := cfg.SwapSizePercent
-			if pct < 0 || pct > 100 {
-				return fmt.Errorf("invalid swap size %d%%: must be between 0 and 100", pct)
-			}
 			if pct == 0 {
 				fmt.Println("swap disabled (0% of RAM), skipping")
 				return nil
@@ -508,6 +506,22 @@ see README -> Secure Boot for details and troubleshooting`)
 	}
 }
 
+// safeGovernor returns configured when the kernel offers it, otherwise
+// "powersave" if offered, else the first live option. This keeps an edited
+// config from writing a governor the machine cannot apply.
+func safeGovernor(configured string, options []string) string {
+	if slices.Contains(options, configured) {
+		return configured
+	}
+	if slices.Contains(options, "powersave") {
+		return "powersave"
+	}
+	if len(options) > 0 {
+		return options[0]
+	}
+	return "powersave"
+}
+
 func cpuGovernor() task.Task {
 	return task.Task{
 		Name: "set_cpu_governor",
@@ -527,6 +541,11 @@ func cpuGovernor() task.Task {
 			// ignored by the unit, which would silently leave intel_pstate on
 			// 'powersave'. Put the setting in the file the unit actually reads.
 			gov := cfg.CpuGovernor
+			options := config.GovernorOptions()
+			if safe := safeGovernor(gov, options); safe != gov {
+				fmt.Printf("cpu governor %q is not offered (options: %s); using %q\n", gov, strings.Join(options, ", "), safe)
+				gov = safe
+			}
 			govLine := "GOVERNOR='" + gov + "'"
 			cpupowerConf := "/etc/default/cpupower-service.conf"
 			if !steps.FileExists(cpupowerConf) {
