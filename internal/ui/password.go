@@ -12,9 +12,6 @@ import (
 // newline. An empty result means the user pressed Enter (keep current).
 type PasswordPrompt func(message string) (string, error)
 
-// WiFiPasswordPromptMessage is the fixed prompt passed to systemd-ask-password.
-const WiFiPasswordPromptMessage = "WiFi password (Enter to keep current):"
-
 func trimPasswordOutput(out string) string {
 	// Strip only the single trailing newline; spaces in a passphrase are data.
 	return strings.TrimSuffix(out, "\n")

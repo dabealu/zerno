@@ -3,13 +3,14 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
 	"zerno/internal/config"
 )
 
-// Detection seams used by field editors; overridden in tests.
+// Detection seams used by field prompts; overridden in tests.
 var (
 	lookupUserIDs           = config.LookupUserIDs
 	recommendedSwapPercent  = config.RecommendedSwapPercent
@@ -19,69 +20,230 @@ var (
 	governorOptions         = config.GovernorOptions
 )
 
-type menuItem struct {
-	key   string
-	label string
+func promptHostname(p *prompter, cfg *config.Config) error {
+	value, _, err := p.askValidated("Hostname", "", cfg.Hostname, config.ValidateHostname)
+	if err != nil {
+		return err
+	}
+	cfg.Hostname = value
+	return nil
 }
 
-func (e *editor) editField(n int) error {
-	switch n {
-	case 1:
-		return e.editTextField("Hostname", e.draft.Hostname, config.ValidateHostname, func(v string) {
-			e.draft.Hostname = v
-		})
-	case 2:
-		return e.editUsername()
-	case 3:
-		return e.editTextField("Timezone", e.draft.Timezone, config.ValidateTimezone, func(v string) {
-			e.draft.Timezone = v
-		})
-	case 4:
-		return e.editDisk()
-	case 5:
-		return e.editSwap()
-	case 6:
-		e.draft.SecureBoot = !e.draft.SecureBoot
+func promptUsername(p *prompter, cfg *config.Config) error {
+	value, changed, err := p.askValidated("Username", "", cfg.Username, config.ValidateUsername)
+	if err != nil {
+		return err
+	}
+	if !changed {
 		return nil
-	case 7:
-		return e.editInterface()
-	case 8:
-		if !e.draft.WiFiEnabled {
-			e.statusErr = "WiFi SSID is disabled for the current interface (select a WiFi interface to enable it)"
+	}
+	cfg.Username = value
+	// Resolve an existing local account's UID/GID instead of assuming 1000.
+	if uid, gid, ok := lookupUserIDs(cfg.Username); ok {
+		cfg.UserID = uid
+		cfg.UserGID = gid
+	}
+	return nil
+}
+
+func promptTimezone(p *prompter, cfg *config.Config) error {
+	value, _, err := p.askValidated("Timezone", "", cfg.Timezone, config.ValidateTimezone)
+	if err != nil {
+		return err
+	}
+	cfg.Timezone = value
+	return nil
+}
+
+func promptDisk(p *prompter, cfg *config.Config) error {
+	disks, detectErr := listDisks()
+	switch {
+	case detectErr != nil:
+		fmt.Fprintf(p.out, "warning: %v\n", detectErr)
+	case len(disks) == 0:
+		fmt.Fprintln(p.out, "No physical disks detected.")
+	}
+	fmt.Fprintln(p.out, "Disks:")
+	fmt.Fprintln(p.out, "  0) none (diskless sync config)")
+	for i, disk := range disks {
+		label := "/dev/" + disk.Name
+		if disk.Size != "" {
+			label += "  " + disk.Size
+		}
+		model := disk.Model
+		if model == "" {
+			model = "unknown model"
+		}
+		fmt.Fprintf(p.out, "  %d) %s  %s\n", i+1, label, model)
+	}
+
+	current := "not selected"
+	if cfg.BlockDevice != "" {
+		current = "/dev/" + cfg.BlockDevice
+	}
+	for {
+		input, err := p.ask(p.promptLabel("Target disk", current, "number"))
+		if err != nil {
+			return err
+		}
+		if input == "" {
+			if err := validateDiskState(cfg); err != nil {
+				p.printError(err)
+				continue
+			}
 			return nil
 		}
-		return e.editTextField("WiFi SSID", e.draft.WiFiSSID, validateSSID, func(v string) {
-			e.draft.WiFiSSID = strings.TrimSpace(v)
-		})
-	case 9:
-		if !e.draft.WiFiEnabled {
-			e.statusErr = "WiFi password is disabled for the current interface (select a WiFi interface to enable it)"
+		choice, convErr := strconv.Atoi(input)
+		if convErr != nil || choice < 0 || choice > len(disks) {
+			if len(disks) == 0 {
+				p.printError(errors.New("enter 0 for none, or Enter to keep current"))
+			} else {
+				p.printError(fmt.Errorf("choose 0 for none or a disk number 1-%d", len(disks)))
+			}
+			continue
+		}
+		if choice == 0 {
+			cfg.BlockDevice = ""
+			cfg.PartNum = 0
+			cfg.PartNumPrefix = ""
 			return nil
 		}
-		return e.editPassword()
-	case 10:
-		return e.editDNS()
-	case 11:
-		return e.editGovernor()
-	case 12:
-		return e.editVoice()
-	case 13:
-		e.draft.Steam = !e.draft.Steam
+		disk := disks[choice-1]
+		cfg.BlockDevice = disk.Name
+		cfg.PartNum = 2
+		cfg.PartNumPrefix = config.PartitionPrefix(disk.Name)
 		return nil
-	case 14:
-		e.draft.Qemu = !e.draft.Qemu
-		return nil
-	default:
-		return fmt.Errorf("unknown field number %d", n)
 	}
 }
 
-func normalizedValidator(fn func(string) error) func(string) (string, error) {
-	return func(v string) (string, error) {
-		if err := fn(v); err != nil {
-			return "", err
+func validateDiskState(cfg *config.Config) error {
+	if cfg.BlockDevice == "" {
+		return nil
+	}
+	if err := config.ValidateBlockDevice(cfg.BlockDevice); err != nil {
+		return err
+	}
+	if cfg.PartNum <= 0 {
+		return fmt.Errorf("invalid partition number: %d", cfg.PartNum)
+	}
+	want := config.PartitionPrefix(cfg.BlockDevice)
+	if cfg.PartNumPrefix != want {
+		return fmt.Errorf("invalid partition prefix %q for block device %q (expected %q)",
+			cfg.PartNumPrefix, cfg.BlockDevice, want)
+	}
+	return nil
+}
+
+func promptSwap(p *prompter, cfg *config.Config) error {
+	hint := "0-100, 0 disables"
+	if recommended, err := recommendedSwapPercent(); err == nil {
+		hint = fmt.Sprintf("0-100, 0 disables; recommended %d", recommended)
+	}
+	current := strconv.Itoa(cfg.SwapSizePercent)
+	for {
+		input, err := p.ask(p.promptLabel("Swap size % of RAM", current, hint))
+		if err != nil {
+			return err
 		}
-		return v, nil
+		if input == "" {
+			if err := config.ValidateSwapPercent(cfg.SwapSizePercent); err != nil {
+				p.printError(err)
+				continue
+			}
+			return nil
+		}
+		raw := strings.TrimSpace(strings.TrimSuffix(input, "%"))
+		pct, convErr := strconv.Atoi(raw)
+		if convErr != nil {
+			p.printError(fmt.Errorf("invalid swap size %q: enter an integer from 0 to 100", input))
+			continue
+		}
+		if err := config.ValidateSwapPercent(pct); err != nil {
+			p.printError(err)
+			continue
+		}
+		cfg.SwapSizePercent = pct
+		return nil
+	}
+}
+
+func promptSecureBoot(p *prompter, cfg *config.Config) error {
+	value, err := p.askBool("Secure Boot", cfg.SecureBoot)
+	if err != nil {
+		return err
+	}
+	cfg.SecureBoot = value
+	return nil
+}
+
+func promptInterface(p *prompter, cfg *config.Config) error {
+	interfaces, detectErr := listNetworkInterfaces()
+	switch {
+	case detectErr != nil:
+		fmt.Fprintf(p.out, "warning: %v\n", detectErr)
+	case len(interfaces) == 0:
+		fmt.Fprintln(p.out, "No network interfaces detected.")
+	default:
+		fmt.Fprintln(p.out, "Interfaces:")
+	}
+	for i, name := range interfaces {
+		kind := "Ethernet"
+		if config.IsWirelessInterface(name) {
+			kind = "WiFi"
+		}
+		fmt.Fprintf(p.out, "  %d) %s (%s)\n", i+1, name, kind)
+	}
+
+	current := interfaceDisplay(cfg)
+	for {
+		input, err := p.ask(p.promptLabel("Interface", current, "number"))
+		if err != nil {
+			return err
+		}
+		if input == "" {
+			if cfg.NetDev == "" {
+				p.printError(errors.New("network device is required"))
+				continue
+			}
+			return nil
+		}
+		choice, convErr := strconv.Atoi(input)
+		if convErr != nil || choice < 1 || choice > len(interfaces) {
+			if len(interfaces) == 0 {
+				p.printError(errors.New("no network interfaces available; press Enter to keep current"))
+			} else {
+				p.printError(fmt.Errorf("choose an interface number 1-%d", len(interfaces)))
+			}
+			continue
+		}
+		selected := interfaces[choice-1]
+		persistent, resolveErr := resolvePersistentNetDev(selected)
+		if resolveErr != nil {
+			p.printError(resolveErr)
+			continue
+		}
+		cfg.NetDevISO = selected
+		cfg.NetDev = persistent
+		cfg.WiFiEnabled = config.IsWirelessInterface(selected)
+		return nil
+	}
+}
+
+func interfaceDisplay(cfg *config.Config) string {
+	if cfg.NetDevISO == "" && cfg.NetDev == "" {
+		return "not selected"
+	}
+	kind := "Ethernet"
+	if config.IsWirelessInterface(cfg.NetDevISO) || (cfg.NetDevISO == "" && cfg.WiFiEnabled) {
+		kind = "WiFi"
+	}
+	switch {
+	case cfg.NetDevISO == "":
+		return fmt.Sprintf("%s (%s)", cfg.NetDev, kind)
+	case cfg.NetDev == "":
+		return fmt.Sprintf("%s (%s)", cfg.NetDevISO, kind)
+	default:
+		return fmt.Sprintf("%s -> %s (%s)", cfg.NetDevISO, cfg.NetDev, kind)
 	}
 }
 
@@ -92,473 +254,143 @@ func validateSSID(v string) error {
 	return nil
 }
 
-func displayCurrent(v string) string {
-	if v == "" {
-		return "(not set)"
+func promptWiFi(p *prompter, cfg *config.Config) error {
+	if !cfg.WiFiEnabled {
+		return nil
 	}
-	return v
-}
-
-func (e *editor) editTextField(title, current string, validate func(string) error, apply func(string)) error {
-	value, canceled, err := e.promptValidated(
-		title,
-		displayCurrent(current),
-		nil,
-		"Enter keeps the current value.",
-		normalizedValidator(validate),
-	)
+	ssid, _, err := p.askValidated("WiFi SSID", "required", cfg.WiFiSSID, validateSSID)
 	if err != nil {
 		return err
 	}
-	if canceled {
-		return nil
-	}
-	apply(value)
-	return nil
+	cfg.WiFiSSID = ssid
+	return promptPassword(p, cfg)
 }
 
-func (e *editor) editUsername() error {
-	value, canceled, err := e.promptValidated(
-		"Username",
-		displayCurrent(e.draft.Username),
-		nil,
-		"Enter keeps the current value.",
-		normalizedValidator(config.ValidateUsername),
-	)
-	if err != nil {
-		return err
-	}
-	if canceled {
-		return nil
-	}
-	e.draft.Username = value
-	// Resolve an existing local account's UID/GID instead of assuming 1000.
-	// If no account exists yet (fresh ArchISO), keep the current IDs (1000).
-	if uid, gid, ok := lookupUserIDs(e.draft.Username); ok {
-		e.draft.UserID = uid
-		e.draft.UserGID = gid
-	}
-	return nil
-}
-
-func (e *editor) editDisk() error {
-	disks, detectErr := listDisks()
-	notes := []string{"WARNING: bootstrap erases all data on the selected disk."}
-	switch {
-	case detectErr != nil:
-		notes = append(notes, "error: "+detectErr.Error())
-	case len(disks) == 0:
-		notes = append(notes, "No physical disks detected.")
-	}
-	items := []menuItem{{key: "0", label: "none (diskless sync config)"}}
-	for i, disk := range disks {
-		label := disk.Name
-		if disk.Size != "" {
-			label += "  " + disk.Size
-		}
-		model := disk.Model
-		if model == "" {
-			model = "unknown model"
-		}
-		label += "  " + model
-		items = append(items, menuItem{key: strconv.Itoa(i + 1), label: label})
-	}
-	current := "not selected"
-	if e.draft.BlockDevice != "" {
-		current = "/dev/" + e.draft.BlockDevice
-	}
-	return e.runMenu("Target disk", current, notes, items, func(choice string) (string, bool, error) {
-		if choice == "0" {
-			e.draft.BlockDevice = ""
-			e.draft.PartNum = 0
-			e.draft.PartNumPrefix = ""
-			return "", true, nil
-		}
-		idx, err := strconv.Atoi(choice)
-		if err != nil || idx < 1 || idx > len(disks) {
-			return fmt.Sprintf("choose 0 or a disk number 1-%d, or Enter to keep current", len(disks)), false, nil
-		}
-		disk := disks[idx-1]
-		e.draft.BlockDevice = disk.Name
-		e.draft.PartNum = 2
-		e.draft.PartNumPrefix = config.PartitionPrefix(disk.Name)
-		return "", true, nil
-	})
-}
-
-func (e *editor) editSwap() error {
-	notes := []string{"Editing does not resize an existing swapfile."}
-	recommended := "recommended (unavailable)"
-	if e.swapDefaultErr == nil {
-		recommended = fmt.Sprintf("recommended (%d%% of RAM)", e.swapDefault)
-	} else {
-		notes = append(notes, "error: determine recommended swap: "+e.swapDefaultErr.Error())
-	}
-	items := []menuItem{
-		{key: "1", label: recommended},
-		{key: "2", label: "disabled (0%)"},
-		{key: "3", label: "custom 0-100%"},
-	}
-	return e.runMenu("Swap", e.swapDisplay(), notes, items, func(choice string) (string, bool, error) {
-		switch choice {
-		case "1":
-			if e.swapDefaultErr != nil {
-				return "cannot determine recommended swap: " + e.swapDefaultErr.Error(), false, nil
-			}
-			e.draft.SwapSizePercent = e.swapDefault
-			return "", true, nil
-		case "2":
-			e.draft.SwapSizePercent = 0
-			return "", true, nil
-		case "3":
-			value, canceled, err := e.promptValidated(
-				"Swap percentage",
-				e.swapDisplay(),
-				[]string{"Enter an integer from 0 to 100 (0 disables swap)."},
-				"Enter cancels.",
-				func(v string) (string, error) {
-					v = strings.TrimSuffix(strings.TrimSpace(v), "%")
-					pct, convErr := strconv.Atoi(v)
-					if convErr != nil {
-						return "", fmt.Errorf("invalid swap size %q: enter an integer from 0 to 100", v)
-					}
-					if err := config.ValidateSwapPercent(pct); err != nil {
-						return "", err
-					}
-					return strconv.Itoa(pct), nil
-				},
-			)
-			if err != nil {
-				return "", false, err
-			}
-			if canceled {
-				return "", true, nil
-			}
-			pct, _ := strconv.Atoi(value)
-			e.draft.SwapSizePercent = pct
-			return "", true, nil
-		default:
-			return "choose 1, 2, or 3, or Enter to keep current", false, nil
-		}
-	})
-}
-
-func (e *editor) editInterface() error {
-	interfaces, detectErr := listNetworkInterfaces()
-	var notes []string
-	switch {
-	case detectErr != nil:
-		notes = append(notes, "error: "+detectErr.Error())
-	case len(interfaces) == 0:
-		notes = append(notes, "No network interfaces found.")
-	}
-	items := make([]menuItem, 0, len(interfaces))
-	for i, name := range interfaces {
-		kind := "Ethernet"
-		if config.IsWirelessInterface(name) {
-			kind = "WiFi"
-		}
-		items = append(items, menuItem{
-			key:   strconv.Itoa(i + 1),
-			label: fmt.Sprintf("%s (%s)", name, kind),
-		})
-	}
-	return e.runMenu("Interface", e.interfaceDisplay(), notes, items, func(choice string) (string, bool, error) {
-		idx, err := strconv.Atoi(choice)
-		if err != nil || idx < 1 || idx > len(interfaces) {
-			return fmt.Sprintf("choose an interface number 1-%d, or Enter to keep current", len(interfaces)), false, nil
-		}
-		selected := interfaces[idx-1]
-		persistent, resolveErr := resolvePersistentNetDev(selected)
-		if resolveErr != nil {
-			return resolveErr.Error(), false, nil
-		}
-		e.draft.NetDevISO = selected
-		e.draft.NetDev = persistent
-		e.draft.WiFiEnabled = config.IsWirelessInterface(selected)
-		return "", true, nil
-	})
-}
-
-func (e *editor) editPassword() error {
+func promptPassword(p *prompter, cfg *config.Config) error {
 	current := "not set (open network)"
-	if e.draft.WiFiPassword != "" {
+	if cfg.WiFiPassword != "" {
 		current = config.MaskedPassword
 	}
-	items := []menuItem{
-		{key: "1", label: "change password"},
-		{key: "2", label: "clear password (open network)"},
+	prompt := p.promptLabel("WiFi password", current, "")
+	result, err := p.pw(prompt)
+	if err != nil {
+		p.printError(fmt.Errorf("password prompt failed: %w", err))
+		return nil
 	}
-	notes := []string{"Password input uses systemd-ask-password (masked)."}
-	return e.runMenu("WiFi password", current, notes, items, func(choice string) (string, bool, error) {
-		switch choice {
-		case "1":
-			result, err := e.pw(WiFiPasswordPromptMessage)
-			if err != nil {
-				return "password prompt failed: " + err.Error(), false, nil
-			}
-			// Enter at the helper returns an empty value: keep the old password.
-			if result != "" {
-				e.draft.WiFiPassword = result
-			}
-			return "", true, nil
-		case "2":
-			e.draft.WiFiPassword = ""
-			return "", true, nil
-		default:
-			return "choose 1, 2, or Enter to keep current", false, nil
+	// Enter at the helper returns an empty value: keep the current password.
+	if result != "" {
+		cfg.WiFiPassword = result
+	}
+	return nil
+}
+
+func displayDNS(servers []string) string {
+	if len(servers) == 0 {
+		return "DHCP (no DNS pinning)"
+	}
+	if slices.Equal(servers, config.DNSServersDefault) {
+		return "default"
+	}
+	return strings.Join(servers, ", ")
+}
+
+func validateDNSList(servers []string) error {
+	for _, server := range servers {
+		if err := config.ValidateDNSIP(server); err != nil {
+			return err
 		}
-	})
+	}
+	return nil
 }
 
-func (e *editor) editDNS() error {
-	items := []menuItem{
-		{key: "1", label: "defaults (Cloudflare/Quad9/Google)"},
-		{key: "2", label: "DHCP (no DNS pinning)"},
-		{key: "3", label: "custom IP list"},
-	}
-	notes := []string{"Default pins public resolvers for every network."}
-	return e.runMenu("DNS servers", displayDNS(e.draft.DnsServers), notes, items, func(choice string) (string, bool, error) {
-		switch choice {
-		case "1":
-			e.draft.DnsServers = append([]string{}, config.DNSServersDefault...)
-			return "", true, nil
-		case "2":
-			e.draft.DnsServers = []string{}
-			return "", true, nil
-		case "3":
-			value, canceled, err := e.promptValidated(
-				"DNS servers",
-				displayDNS(e.draft.DnsServers),
-				[]string{"Enter comma- or space-separated IP addresses."},
-				"Enter cancels.",
-				func(v string) (string, error) {
-					if _, parseErr := config.ParseDNSServers(v); parseErr != nil {
-						return "", parseErr
-					}
-					return v, nil
-				},
-			)
-			if err != nil {
-				return "", false, err
-			}
-			if canceled {
-				return "", true, nil
-			}
-			servers, parseErr := config.ParseDNSServers(value)
-			if parseErr != nil {
-				return parseErr.Error(), false, nil
-			}
-			e.draft.DnsServers = servers
-			return "", true, nil
-		default:
-			return "choose 1, 2, or 3, or Enter to keep current", false, nil
-		}
-	})
-}
-
-func (e *editor) editGovernor() error {
-	options := governorOptions()
-	items := make([]menuItem, 0, len(options))
-	for i, governor := range options {
-		items = append(items, menuItem{key: strconv.Itoa(i + 1), label: governor})
-	}
-	current := e.draft.CpuGovernor
-	if current == "" {
-		current = "not set"
-	}
-	return e.runMenu("CPU governor", current, nil, items, func(choice string) (string, bool, error) {
-		idx, err := strconv.Atoi(choice)
-		if err != nil || idx < 1 || idx > len(options) {
-			return fmt.Sprintf("choose a governor number 1-%d, or Enter to keep current", len(options)), false, nil
-		}
-		e.draft.CpuGovernor = options[idx-1]
-		return "", true, nil
-	})
-}
-
-func (e *editor) editVoice() error {
-	models := []string{"tiny", "base", "small", "medium"}
-	items := []menuItem{{key: "0", label: "disabled"}}
-	for i, model := range models {
-		items = append(items, menuItem{key: strconv.Itoa(i + 1), label: model})
-	}
-	current := e.draft.VoiceToText
-	if current == "" {
-		current = "disabled"
-	}
-	return e.runMenu("Voice dictation", current, nil, items, func(choice string) (string, bool, error) {
-		if choice == "0" {
-			e.draft.VoiceToText = ""
-			return "", true, nil
-		}
-		idx, err := strconv.Atoi(choice)
-		if err != nil || idx < 1 || idx > len(models) {
-			return fmt.Sprintf("choose 0 or a model number 1-%d, or Enter to keep current", len(models)), false, nil
-		}
-		e.draft.VoiceToText = models[idx-1]
-		return "", true, nil
-	})
-}
-
-func menuHeader(title string) uiLine {
-	return uiLine{spans: []span{
-		{text: "  zerno / configuration"},
-		{text: " > ", style: sgrMuted},
-		{text: title},
-	}}
-}
-
-func noteLine(note string) uiLine {
-	lower := strings.ToLower(note)
-	switch {
-	case strings.HasPrefix(lower, "error:"):
-		return styledLine(sgrRed, "  "+note)
-	case strings.HasPrefix(lower, "warning"):
-		return styledLine(sgrYellow, "  "+note)
-	default:
-		return styledLine(sgrMuted, "  "+note)
-	}
-}
-
-func (e *editor) runMenu(title, current string, notes []string, items []menuItem, handle func(string) (string, bool, error)) error {
-	scrollTop := 0
-	errText := ""
+func promptDNS(p *prompter, cfg *config.Config) error {
+	current := displayDNS(cfg.DnsServers)
 	for {
-		body := []uiLine{{
-			spans: []span{
-				{text: "  Current: ", style: sgrMuted},
-				{text: current},
-			},
-		}}
-		for _, note := range notes {
-			body = append(body, noteLine(note))
-		}
-		for _, item := range items {
-			body = append(body, uiLine{spans: []span{
-				{text: fmt.Sprintf("  %-3s  ", item.key), style: sgrMuted},
-				{text: item.label},
-			}})
-		}
-
-		capacity := bodyCapacity(e.term.height)
-		maxStart := 0
-		if len(body) > capacity {
-			maxStart = len(body) - capacity
-		}
-		if scrollTop > maxStart {
-			scrollTop = maxStart
-		}
-		if scrollTop < 0 {
-			scrollTop = 0
-		}
-
-		status := textLine("")
-		if errText != "" {
-			status = uiLine{spans: []span{
-				{text: "  error: ", style: sgrRed},
-				{text: flattenError(errors.New(errText)), style: sgrRed},
-			}}
-		} else if maxStart > 0 {
-			end := scrollTop + capacity
-			if end > len(body) {
-				end = len(body)
-			}
-			status = styledLine(sgrMuted, fmt.Sprintf("  rows %d-%d of %d", scrollTop+1, end, len(body)))
-		}
-
-		actions := "  Enter keeps current"
-		if maxStart > 0 {
-			actions = "  [p] prev  [n] next   Enter keeps current"
-		}
-		clamped, _, _ := renderScreen(e.out, e.term, menuHeader(title), body, scrollTop, status, actions, "  > ")
-		scrollTop = clamped
-
-		line, err := e.in.ReadLine()
+		input, err := p.ask(p.promptLabel("DNS servers", current, "d=default, h=DHCP, or IP list"))
 		if err != nil {
 			return err
 		}
-		choice := strings.ToLower(strings.TrimSpace(line))
-		if choice == "" {
-			return nil
-		}
-		if maxStart > 0 {
-			switch choice {
-			case "p":
-				scrollTop -= capacity
-				if scrollTop < 0 {
-					scrollTop = 0
-				}
-				errText = ""
-				continue
-			case "n":
-				scrollTop += capacity
-				if scrollTop > maxStart {
-					scrollTop = maxStart
-				}
-				errText = ""
+		switch strings.ToLower(input) {
+		case "":
+			if err := validateDNSList(cfg.DnsServers); err != nil {
+				p.printError(err)
 				continue
 			}
-		}
-		msg, done, handleErr := handle(choice)
-		if handleErr != nil {
-			return handleErr
-		}
-		if msg != "" {
-			errText = msg
-			continue
-		}
-		if done {
+			return nil
+		case "d", "default", "defaults":
+			cfg.DnsServers = append([]string{}, config.DNSServersDefault...)
+			return nil
+		case "h", "dhcp":
+			cfg.DnsServers = []string{}
+			return nil
+		default:
+			servers, parseErr := config.ParseDNSServers(input)
+			if parseErr != nil {
+				p.printError(parseErr)
+				continue
+			}
+			cfg.DnsServers = servers
 			return nil
 		}
-		errText = fmt.Sprintf("invalid choice %q", choice)
 	}
 }
 
-func (e *editor) renderInputScreen(title, current string, body []string, errText, hint string, scrollTop int) (int, int, int) {
-	var lines []uiLine
-	if current != "" {
-		lines = append(lines, uiLine{spans: []span{
-			{text: "  Current: ", style: sgrMuted},
-			{text: current},
-		}})
+func promptGovernor(p *prompter, cfg *config.Config) error {
+	options := governorOptions()
+	hint := fmt.Sprintf("options: %s", strings.Join(options, ", "))
+	value, _, err := p.askValidated("CPU governor", hint, cfg.CpuGovernor, config.ValidateCPUGovernor)
+	if err != nil {
+		return err
 	}
-	for _, line := range body {
-		lines = append(lines, textLine("  "+line))
-	}
-	status := textLine("")
-	if errText != "" {
-		status = uiLine{spans: []span{
-			{text: "  error: ", style: sgrRed},
-			{text: flattenError(errors.New(errText)), style: sgrRed},
-		}}
-	}
-	actions := ""
-	if hint != "" {
-		actions = "  " + hint
-	}
-	return renderScreen(e.out, e.term, menuHeader(title), lines, scrollTop, status, actions, "  > ")
+	cfg.CpuGovernor = value
+	return nil
 }
 
-func (e *editor) promptValidated(title, current string, body []string, hint string, validate func(string) (string, error)) (string, bool, error) {
-	scrollTop := 0
-	errText := ""
+func promptVoice(p *prompter, cfg *config.Config) error {
+	current := cfg.VoiceToText
+	if current == "" {
+		current = "disabled"
+	}
 	for {
-		clamped, _, _ := e.renderInputScreen(title, current, body, errText, hint, scrollTop)
-		scrollTop = clamped
-		line, err := e.in.ReadLine()
+		input, err := p.ask(p.promptLabel("Voice dictation", current, "0=disabled, tiny/base/small/medium"))
 		if err != nil {
-			return "", false, err
+			return err
 		}
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			return "", true, nil
+		if input == "" {
+			if err := config.ValidateVoiceToText(cfg.VoiceToText); err != nil {
+				p.printError(err)
+				continue
+			}
+			return nil
 		}
-		value, validateErr := validate(trimmed)
-		if validateErr != nil {
-			errText = validateErr.Error()
+		value := strings.ToLower(input)
+		if value == "0" || value == "disabled" {
+			cfg.VoiceToText = ""
+			return nil
+		}
+		if err := config.ValidateVoiceToText(value); err != nil {
+			p.printError(err)
 			continue
 		}
-		return value, false, nil
+		cfg.VoiceToText = value
+		return nil
 	}
+}
+
+func promptSteam(p *prompter, cfg *config.Config) error {
+	value, err := p.askBool("Steam", cfg.Steam)
+	if err != nil {
+		return err
+	}
+	cfg.Steam = value
+	return nil
+}
+
+func promptQemu(p *prompter, cfg *config.Config) error {
+	value, err := p.askBool("QEMU/KVM", cfg.Qemu)
+	if err != nil {
+		return err
+	}
+	cfg.Qemu = value
+	return nil
 }

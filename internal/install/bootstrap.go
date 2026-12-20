@@ -14,7 +14,20 @@ import (
 	"zerno/internal/task"
 )
 
+const (
+	warningYellow = "\033[33m"
+	ansiReset     = "\033[0m"
+)
+
+// confirmBootstrap is injectable for tests.
+var confirmBootstrap = steps.AskConfirmation
+
 func Bootstrap(cfg *config.Config) {
+	warning := fmt.Sprintf("%sWARNING: bootstrap erases all data on /dev/%s. Continue?%s", warningYellow, cfg.BlockDevice, ansiReset)
+	if !confirmBootstrap(warning) {
+		fmt.Println("aborted")
+		return
+	}
 	if err := task.RunTaskList([]task.Task{
 		task.RequireUser("root"),
 		requireUEFI(),

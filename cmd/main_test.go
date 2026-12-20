@@ -119,7 +119,7 @@ func TestConfigShowMasksPasswordAndNeverWrites(t *testing.T) {
 	if !strings.Contains(out, `"Hostname": "dhost"`) {
 		t.Errorf("--show missing decoded fields: %s", out)
 	}
-	if strings.Contains(out, "zerno / configuration") {
+	if strings.Contains(out, "zerno configuration") {
 		t.Error("--show opened the editor")
 	}
 	got, _ := os.ReadFile(path)
@@ -168,7 +168,7 @@ func TestConfigValidateCommonOnly(t *testing.T) {
 	if !strings.Contains(out, path) || !strings.Contains(out, "is valid") {
 		t.Errorf("validate output = %q", out)
 	}
-	if strings.Contains(out, "zerno / configuration") {
+	if strings.Contains(out, "zerno configuration") {
 		t.Error("--validate opened editor")
 	}
 	got, _ := os.ReadFile(path)
@@ -211,7 +211,7 @@ func TestConfigEditSaveAndDiscard(t *testing.T) {
 	content := strings.Replace(validJSON, `"WiFiPassword": ""`, `"WiFiPassword": "keepsecret"`, 1)
 	path := writeConfigFile(t, home, content)
 
-	code, out, errOut := invoke([]string{"config"}, "1\nnewhost\ns\n")
+	code, out, errOut := invoke([]string{"config"}, "newhost\n"+strings.Repeat("\n", 12))
 	if code != 0 || errOut != "" {
 		t.Fatalf("config save code=%d stderr=%q", code, errOut)
 	}
@@ -220,6 +220,9 @@ func TestConfigEditSaveAndDiscard(t *testing.T) {
 	}
 	if !strings.Contains(out, "sudo zerno sync") {
 		t.Errorf("installed-system save hint missing: %s", out)
+	}
+	if strings.Contains(out, "keepsecret") {
+		t.Errorf("config output leaked password: %s", out)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -241,7 +244,7 @@ func TestConfigEditSaveAndDiscard(t *testing.T) {
 	oldArchISO = archISO
 	archISO = func() bool { return true }
 	t.Cleanup(func() { archISO = oldArchISO })
-	code, out, errOut = invoke([]string{"c"}, "1\narchhost\ns\n")
+	code, out, errOut = invoke([]string{"c"}, "archhost\n"+strings.Repeat("\n", 12))
 	if code != 0 || errOut != "" {
 		t.Fatalf("archiso save code=%d stderr=%q", code, errOut)
 	}
@@ -249,9 +252,9 @@ func TestConfigEditSaveAndDiscard(t *testing.T) {
 		t.Errorf("ArchISO save hint missing: %s", out)
 	}
 
-	// Discard from a fresh missing home must not create a file.
+	// EOF discards from a fresh missing home and must not create a file.
 	missingHome := setupHome(t)
-	code, out, errOut = invoke([]string{"config"}, "q\n")
+	code, out, errOut = invoke([]string{"config"}, "")
 	if code != 0 || errOut != "" {
 		t.Fatalf("discard code=%d stderr=%q", code, errOut)
 	}
@@ -262,23 +265,39 @@ func TestConfigEditSaveAndDiscard(t *testing.T) {
 		t.Errorf("discard created config: %v", err)
 	}
 
-	// Valid JSON with invalid fields opens the editor for correction.
+	// Valid JSON with invalid fields opens the prompt flow; EOF leaves it
+	// untouched, while correcting the field saves a valid config.
 	home = setupHome(t)
 	invalid := strings.Replace(validJSON, `"Hostname": "dhost"`, `"Hostname": ""`, 1)
 	invalidPath := writeConfigFile(t, home, invalid)
-	code, out, errOut = invoke([]string{"config"}, "q\n")
+	code, out, errOut = invoke([]string{"config"}, "")
 	if code != 0 || errOut != "" {
-		t.Fatalf("invalid-fields edit code=%d stderr=%q", code, errOut)
+		t.Fatalf("invalid-fields discard code=%d stderr=%q", code, errOut)
 	}
-	if !strings.Contains(out, "zerno / configuration") {
-		t.Errorf("editor did not open for invalid fields: %s", out)
+	if !strings.Contains(out, "zerno configuration") {
+		t.Errorf("prompt flow did not open for invalid fields: %s", out)
 	}
 	got, _ := os.ReadFile(invalidPath)
 	if string(got) != invalid {
 		t.Error("discard modified invalid-fields config")
 	}
 
-	// Malformed JSON never opens the editor and never overwrites the file.
+	code, out, errOut = invoke([]string{"config"}, "\nfixedhost\n"+strings.Repeat("\n", 12))
+	if code != 0 || errOut != "" {
+		t.Fatalf("invalid-fields fix code=%d stderr=%q", code, errOut)
+	}
+	if !strings.Contains(out, "hostname is required") {
+		t.Errorf("invalid current value error missing: %s", out)
+	}
+	got, _ = os.ReadFile(invalidPath)
+	if err := json.Unmarshal(got, &loaded); err != nil {
+		t.Fatalf("decode fixed config: %v", err)
+	}
+	if loaded.Hostname != "fixedhost" {
+		t.Errorf("hostname = %q, want fixedhost", loaded.Hostname)
+	}
+
+	// Malformed JSON never opens the prompts and never overwrites the file.
 	home = setupHome(t)
 	malformedPath := writeConfigFile(t, home, `{`)
 	code, out, errOut = invoke([]string{"config"}, "s\n")

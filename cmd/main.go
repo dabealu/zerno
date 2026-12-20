@@ -123,16 +123,14 @@ func runConfigCommand(args []string, in io.Reader, out, errOut io.Writer) int {
 		return 1
 	}
 
-	var draft, original *config.Config
+	var draft *config.Config
 	if exists {
 		draft = cfg
-		original = cfg.Clone()
 	} else {
 		draft = config.NewDraft()
-		original = draft.Clone()
 	}
 
-	result, err := runEditor(draft, original, ui.Options{
+	result, err := runEditor(draft, ui.Options{
 		In:   in,
 		Out:  out,
 		Path: path,

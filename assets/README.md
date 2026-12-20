@@ -11,8 +11,10 @@ Options:
 
 ## Quick Start
 
-- ArchISO: `sudo zerno config`, review settings and press `s` to save.
-- `sudo zerno bootstrap` — **wipes the selected disk** and installs the base system.
+> **WARNING:** `sudo zerno bootstrap` erases all data on the selected disk.
+
+- ArchISO: `sudo zerno config`, follow the prompts and confirm the preview to save.
+- `sudo zerno bootstrap` — confirms the target disk, then **wipes it** and installs the base system.
 - Reboot, log in as the configured user, then run `sudo zerno sync` to install
   the desktop and apply settings.
 - After changes: `zerno config`, then `sudo zerno sync`.

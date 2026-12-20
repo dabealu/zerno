@@ -52,3 +52,19 @@ func TestBootloaderAssets(t *testing.T) {
 		t.Error("linux-lts.preset must build the UKI at /efi/EFI/Linux/arch-linux-lts.efi")
 	}
 }
+
+func TestBootstrapConfirmationDeniedRunsNothing(t *testing.T) {
+	old := confirmBootstrap
+	t.Cleanup(func() { confirmBootstrap = old })
+	var prompt string
+	confirmBootstrap = func(msg string) bool {
+		prompt = msg
+		return false
+	}
+	Bootstrap(&config.Config{BlockDevice: "nvme0n1"})
+	for _, want := range []string{"WARNING: bootstrap erases all data on /dev/nvme0n1", "Continue?"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("confirmation prompt missing %q: %q", want, prompt)
+		}
+	}
+}

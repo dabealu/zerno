@@ -58,13 +58,18 @@ SUDO_USER ownership for new files as root).
 
 ### internal/ui
 
-Numbered terminal config editor (`zerno config`): 80×24 ASCII dashboard with
-stable field numbers 1–14, text/menu editors, `systemd-ask-password` masked
-Wi-Fi input, ANSI clear/home + muted/green/yellow/red styling on capable
-terminals, plain text for `TERM=dumb`, no color for `NO_COLOR`, and paged
-scrolling for small terminals. No raw mode or third-party dependencies.
-Rendering is separate from config/install logic; reader/writer/password
-prompts are injectable for tests.
+Line-oriented config prompt flow (`zerno config`): asks fields in order,
+showing the current/default value with hints, validates each answer and
+re-prompts on invalid input. Enter keeps the current value (except invalid
+loaded values, which must be fixed); EOF/Ctrl-D discards without writing. After
+all prompts succeed it prints a JSON preview and saves only on Enter
+confirmation (Esc/Ctrl-C cancels). Wi-Fi passwords use `systemd-ask-password`
+masked input (Enter keeps, nonempty replaces) and previews use only
+`config.MaskedPassword`. Prompts lead with a green `>` marker and show current
+values in grey `[...]`; ANSI colors are used only on a terminal when `TERM` is
+neither empty nor `dumb` and `NO_COLOR` is unset. Input/output/password prompts
+are injectable for tests; config validation, detection and saving stay in
+`internal/config`. No full-screen rendering or third-party dependencies.
 
 ## Code Conventions
 
@@ -126,8 +131,9 @@ not root). `--no-install` just builds so callers (e.g. `build-iso`,
 Missing/malformed/invalid config fails before any install task with
 the path, reason and `Run zerno config`; malformed JSON must be repaired
 manually. `bootstrap` preflight requires root, UEFI and an existing physical
-target disk matching the partition fields; `sync` requires root and an existing
-configured user with matching UID/GID (diskless configs are allowed).
+target disk matching the partition fields, then asks for y/n confirmation
+naming `/dev/<disk>` before any install task runs; `sync` requires root and an
+existing configured user with matching UID/GID (diskless configs are allowed).
 
 Steam and QEMU are no longer separate commands - they are `Steam`/`Qemu` bool
 config params (default false), installed by the `steam()`/`qemu()` tasks during
@@ -369,6 +375,8 @@ ghostty config, nvim colorscheme (see vim.md).
   machine is offline, instead of yanking a working guest uplink to "test"
   credentials for an out-of-range home network).
 - **No external dependencies** - use stdlib where possible
+- **Minimal and KISS** - plain line-oriented prompts over TUI frameworks; prefer
+  the simplest approach that reliably works
 - **No Makefile** - use `build.sh` instead
 - **Binary in repo root** - `zerno`
 - **Assets embedded** - configs/templates embedded in binary
