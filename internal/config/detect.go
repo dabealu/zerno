@@ -7,7 +7,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -58,19 +58,11 @@ func ListDisks() ([]DiskInfo, error) {
 // PartitionPrefix returns the separator between device name and partition
 // number: nvme0n1p2 / mmcblk0p2-style devices need "p", classic sda2 needs "".
 func PartitionPrefix(dev string) string {
-	return partNumPrefix(dev)
-}
-
-// partNumPrefix returns the separator between device name and partition
-// number: nvme0n1p2 / mmcblk0p2-style devices need "p", classic sda2 needs "".
-func partNumPrefix(dev string) string {
 	if strings.HasPrefix(dev, "nvme") || strings.HasPrefix(dev, "mmcblk") {
 		return "p"
 	}
 	return ""
 }
-
-var netInterfaceRegex = regexp.MustCompile(`^(wlan|wlp|eth|enp).*`)
 
 // ListNetworkInterfaces returns interfaces matching zerno's historical naming
 // rules. The slice is ordered as /sys/class/net is (alphabetical).
@@ -81,15 +73,16 @@ func ListNetworkInterfaces() ([]string, error) {
 	}
 	var devices []string
 	for _, entry := range entries {
-		if netInterfaceRegex.MatchString(entry.Name()) {
-			devices = append(devices, entry.Name())
+		name := entry.Name()
+		if strings.HasPrefix(name, "wlan") || strings.HasPrefix(name, "wlp") ||
+			strings.HasPrefix(name, "eth") || strings.HasPrefix(name, "enp") {
+			devices = append(devices, name)
 		}
 	}
 	return devices, nil
 }
 
-// IsWirelessInterface preserves the historical WiFi naming rule used to
-// derive WiFiEnabled when selecting an interface.
+// IsWirelessInterface reports whether an ArchISO interface name is wireless.
 func IsWirelessInterface(isoDev string) bool {
 	return strings.HasPrefix(isoDev, "wlan") || strings.HasPrefix(isoDev, "wlp")
 }
@@ -105,11 +98,9 @@ func ResolvePersistentNetDev(isoDev string) (string, error) {
 	}
 	for _, line := range strings.Split(string(out), "\n") {
 		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "ID_NET_NAME_PATH=") {
-			name := strings.TrimPrefix(line, "ID_NET_NAME_PATH=")
-			if name != "" {
-				return name, nil
-			}
+		prefix := "ID_NET_NAME_PATH="
+		if strings.HasPrefix(line, prefix) && len(line) > len(prefix) {
+			return strings.TrimPrefix(line, prefix), nil
 		}
 	}
 	return "", fmt.Errorf(
@@ -118,38 +109,20 @@ func ResolvePersistentNetDev(isoDev string) (string, error) {
 	)
 }
 
-// availableGovernors lists the CPU governors the running kernel exposes for
-// CPU0, with 'powersave' placed first when offered. Unable to read the sysfs
-// list -> empty, caller falls back to the common two.
-func availableGovernors() []string {
+// GovernorOptions returns CPU governors selectable in the editor for CPU0,
+// with "powersave" first when offered. If sysfs cannot be read it falls back
+// to the common powersave/performance pair.
+func GovernorOptions() []string {
 	data, err := os.ReadFile("/sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors")
 	if err != nil {
-		return nil
+		return []string{"powersave", "performance"}
 	}
 	options := strings.Fields(string(data))
 	if len(options) == 0 {
-		return nil
-	}
-	ordered := make([]string, 0, len(options))
-	for _, g := range options {
-		if g == "powersave" {
-			ordered = append(ordered, g)
-		}
-	}
-	for _, g := range options {
-		if g != "powersave" {
-			ordered = append(ordered, g)
-		}
-	}
-	return ordered
-}
-
-// GovernorOptions returns governors selectable in the editor, with the
-// historical powersave/performance fallback.
-func GovernorOptions() []string {
-	options := availableGovernors()
-	if len(options) == 0 {
 		return []string{"powersave", "performance"}
+	}
+	if i := slices.Index(options, "powersave"); i > 0 {
+		options = append([]string{"powersave"}, slices.Delete(options, i, i+1)...)
 	}
 	return options
 }
@@ -163,31 +136,36 @@ func LookupUserIDs(username string) (uid, gid int, ok bool) {
 	if err != nil {
 		return 0, 0, false
 	}
-	uid, err = strconv.Atoi(u.Uid)
-	if err != nil {
-		return 0, 0, false
-	}
-	gid, err = strconv.Atoi(u.Gid)
-	if err != nil {
+	uid, uidErr := strconv.Atoi(u.Uid)
+	gid, gidErr := strconv.Atoi(u.Gid)
+	if uidErr != nil || gidErr != nil {
 		return 0, 0, false
 	}
 	return uid, gid, true
 }
 
-var archISOPath = "/run/archiso"
+const archISOPath = "/run/archiso"
 
 // IsArchISO reports whether zerno is running from the disposable ArchISO live
 // environment.
 func IsArchISO() bool {
-	_, err := os.Stat(archISOPath)
+	return isArchISO(archISOPath)
+}
+
+func isArchISO(path string) bool {
+	_, err := os.Stat(path)
 	return err == nil
 }
 
-var uefiPath = "/sys/firmware/efi"
+const uefiPath = "/sys/firmware/efi"
 
 // CheckUEFI reports whether the system booted in UEFI mode (required by systemd-boot).
 func CheckUEFI() error {
-	if _, err := os.Stat(uefiPath); err != nil {
+	return checkUEFIAt(uefiPath)
+}
+
+func checkUEFIAt(path string) error {
+	if _, err := os.Stat(path); err != nil {
 		if os.IsNotExist(err) {
 			return fmt.Errorf("systemd-boot requires UEFI — /sys/firmware/efi not found")
 		}

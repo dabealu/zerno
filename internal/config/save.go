@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/user"
 	"path/filepath"
-	"strconv"
 	"syscall"
 )
 
@@ -37,21 +35,11 @@ func desiredOwner(path, dir string) fileOwner {
 		return fileOwner{}
 	}
 	if sudoUser := os.Getenv("SUDO_USER"); sudoUser != "" {
-		if u, err := user.Lookup(sudoUser); err == nil {
-			uid, uidErr := strconv.Atoi(u.Uid)
-			gid, gidErr := strconv.Atoi(u.Gid)
-			if uidErr == nil && gidErr == nil {
-				return fileOwner{uid: uid, gid: gid, set: true}
-			}
+		if uid, gid, ok := LookupUserIDs(sudoUser); ok {
+			return fileOwner{uid: uid, gid: gid, set: true}
 		}
 	}
 	return statOwner(dir)
-}
-
-// Save validates and atomically writes the configuration to the resolved
-// parameters.json path.
-func (c *Config) Save() error {
-	return c.SaveTo(getParametersFile())
 }
 
 // SaveTo validates and atomically writes the configuration to path. The JSON
@@ -71,10 +59,8 @@ func (c *Config) SaveTo(path string) error {
 	}
 
 	dir := filepath.Dir(path)
-	dirExisted := true
-	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-		dirExisted = false
-	}
+	_, statErr := os.Stat(dir)
+	dirExisted := !errors.Is(statErr, os.ErrNotExist)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return fmt.Errorf("create config dir: %w", err)
 	}
@@ -90,13 +76,8 @@ func (c *Config) SaveTo(path string) error {
 		return fmt.Errorf("create temp config: %w", err)
 	}
 	tmpName := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			tmp.Close()
-			os.Remove(tmpName)
-		}
-	}()
+	defer tmp.Close()
+	defer os.Remove(tmpName)
 
 	if owner.set && os.Geteuid() == 0 {
 		if err := tmp.Chown(owner.uid, owner.gid); err != nil {
@@ -118,6 +99,5 @@ func (c *Config) SaveTo(path string) error {
 	if err := os.Rename(tmpName, path); err != nil {
 		return fmt.Errorf("replace config %s: %w", path, err)
 	}
-	cleanup = false
 	return nil
 }

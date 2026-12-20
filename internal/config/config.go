@@ -59,18 +59,3 @@ func (c *Config) String() string {
 	data, _ := json.MarshalIndent(&preview, "", "  ")
 	return string(data)
 }
-
-// Clone returns a deep copy safe for editing as a draft. Nil and explicit
-// empty DnsServers are preserved distinctly.
-func (c *Config) Clone() *Config {
-	if c == nil {
-		return nil
-	}
-	clone := *c
-	if c.DnsServers != nil {
-		clone.DnsServers = append(make([]string, 0, len(c.DnsServers)), c.DnsServers...)
-	} else {
-		clone.DnsServers = nil
-	}
-	return &clone
-}

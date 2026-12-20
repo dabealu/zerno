@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"os"
@@ -10,8 +11,7 @@ import (
 )
 
 var (
-	hostnameRe    = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
-	usernameRe    = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
+	nameRe        = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 	blockDeviceRe = regexp.MustCompile(`^[a-zA-Z0-9]+$`)
 	timezoneRe    = regexp.MustCompile(`^[a-zA-Z0-9]+(?:[/_+-][a-zA-Z0-9]+)*$`)
 	cpuGovernorRe = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
@@ -27,19 +27,33 @@ func (e *ValidationError) Error() string {
 	return strings.Join(e.Problems, "; ")
 }
 
-func problemsError(problems []string) error {
-	if len(problems) == 0 {
+type problemList []string
+
+func (p *problemList) add(err error) {
+	if err == nil {
+		return
+	}
+	var ve *ValidationError
+	if errors.As(err, &ve) {
+		*p = append(*p, ve.Problems...)
+		return
+	}
+	*p = append(*p, err.Error())
+}
+
+func (p problemList) err() error {
+	if len(p) == 0 {
 		return nil
 	}
-	return &ValidationError{Problems: problems}
+	return &ValidationError{Problems: p}
 }
 
 // ValidateHostname checks the hostname syntax.
 func ValidateHostname(v string) error {
 	if v == "" {
-		return fmt.Errorf("hostname is required")
+		return errors.New("hostname is required")
 	}
-	if !hostnameRe.MatchString(v) {
+	if !nameRe.MatchString(v) {
 		return fmt.Errorf("invalid hostname %q: allowed: letters, digits, '.', '-', '_'", v)
 	}
 	return nil
@@ -48,9 +62,9 @@ func ValidateHostname(v string) error {
 // ValidateUsername checks the username syntax.
 func ValidateUsername(v string) error {
 	if v == "" {
-		return fmt.Errorf("username is required")
+		return errors.New("username is required")
 	}
-	if !usernameRe.MatchString(v) {
+	if !nameRe.MatchString(v) {
 		return fmt.Errorf("invalid username %q: allowed: letters, digits, '.', '-', '_'", v)
 	}
 	return nil
@@ -59,7 +73,7 @@ func ValidateUsername(v string) error {
 // ValidateTimezone checks the timezone path syntax.
 func ValidateTimezone(v string) error {
 	if v == "" {
-		return fmt.Errorf("timezone is required")
+		return errors.New("timezone is required")
 	}
 	if !timezoneRe.MatchString(v) {
 		return fmt.Errorf("invalid timezone %q: allowed: letters, digits, '/', '_', '+', '-'", v)
@@ -75,19 +89,32 @@ func ValidateBlockDevice(v string) error {
 	return nil
 }
 
-// governorOptions is a test seam for the available CPU governor list.
-var governorOptions = GovernorOptions
+// ValidateDisk checks the target disk fields. An empty device means diskless
+// (valid for sync) and skips the remaining checks.
+func ValidateDisk(dev string, partNum int, prefix string) error {
+	if dev == "" {
+		return nil
+	}
+	var p problemList
+	p.add(ValidateBlockDevice(dev))
+	if partNum <= 0 {
+		p.add(fmt.Errorf("invalid partition number: %d", partNum))
+	}
+	if want := PartitionPrefix(dev); prefix != want {
+		p.add(fmt.Errorf("invalid partition prefix %q for block device %q (expected %q)", prefix, dev, want))
+	}
+	return p.err()
+}
 
 // ValidateCPUGovernor checks that a CPU governor is set and is one of the
-// options offered by the running kernel.
-func ValidateCPUGovernor(v string) error {
+// offered kernel options.
+func ValidateCPUGovernor(v string, options []string) error {
 	if v == "" {
-		return fmt.Errorf("cpu governor is required")
+		return errors.New("cpu governor is required")
 	}
 	if !cpuGovernorRe.MatchString(v) {
 		return fmt.Errorf("invalid cpu governor %q: allowed: letters, digits, '_', '-'", v)
 	}
-	options := governorOptions()
 	if !slices.Contains(options, v) {
 		return fmt.Errorf("invalid cpu governor %q: choose one of %v", v, options)
 	}
@@ -96,13 +123,8 @@ func ValidateCPUGovernor(v string) error {
 
 // ValidateVoiceToText checks the dictation model choice.
 func ValidateVoiceToText(v string) error {
-	if v == "" {
+	if v == "" || slices.Contains(voiceModels, v) {
 		return nil
-	}
-	for _, model := range voiceModels {
-		if v == model {
-			return nil
-		}
 	}
 	return fmt.Errorf("invalid voice dictation model %q: choose one of %v or disabled", v, voiceModels)
 }
@@ -124,6 +146,23 @@ func ValidateDNSIP(v string) error {
 	return nil
 }
 
+// ValidateDNSServers checks every configured DNS server address.
+func ValidateDNSServers(servers []string) error {
+	var p problemList
+	for _, server := range servers {
+		p.add(ValidateDNSIP(server))
+	}
+	return p.err()
+}
+
+// ValidateWiFiSSID checks that an SSID is nonempty.
+func ValidateWiFiSSID(v string) error {
+	if strings.TrimSpace(v) == "" {
+		return errors.New("wifi SSID is required")
+	}
+	return nil
+}
+
 // ParseDNSServers parses a comma/space separated IP list entered in the
 // editor.
 func ParseDNSServers(input string) ([]string, error) {
@@ -131,7 +170,7 @@ func ParseDNSServers(input string) ([]string, error) {
 		return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n'
 	})
 	if len(fields) == 0 {
-		return nil, fmt.Errorf("enter at least one DNS server address")
+		return nil, errors.New("enter at least one DNS server address")
 	}
 	servers := make([]string, 0, len(fields))
 	for _, field := range fields {
@@ -148,138 +187,78 @@ func ParseDNSServers(input string) ([]string, error) {
 // valid (for sync); bootstrap and sync add their own environment checks in
 // ValidateBootstrap / ValidateSync.
 func (c *Config) Validate() error {
-	var problems []string
-	add := func(err error) {
-		if err == nil {
-			return
-		}
-		if ve, ok := err.(*ValidationError); ok {
-			problems = append(problems, ve.Problems...)
-			return
-		}
-		problems = append(problems, err.Error())
-	}
-
-	add(ValidateHostname(c.Hostname))
-	add(ValidateTimezone(c.Timezone))
-	add(ValidateUsername(c.Username))
-
-	if c.BlockDevice != "" {
-		add(ValidateBlockDevice(c.BlockDevice))
-		if c.PartNum <= 0 {
-			problems = append(problems, fmt.Sprintf("invalid partition number: %d", c.PartNum))
-		}
-		wantPrefix := partNumPrefix(c.BlockDevice)
-		if c.PartNumPrefix != wantPrefix {
-			problems = append(problems, fmt.Sprintf(
-				"invalid partition prefix %q for block device %q (expected %q)",
-				c.PartNumPrefix, c.BlockDevice, wantPrefix,
-			))
-		}
-	}
-
+	var p problemList
+	p.add(ValidateHostname(c.Hostname))
+	p.add(ValidateTimezone(c.Timezone))
+	p.add(ValidateUsername(c.Username))
+	p.add(ValidateDisk(c.BlockDevice, c.PartNum, c.PartNumPrefix))
 	if c.NetDev == "" {
-		problems = append(problems, "network device is required")
+		p.add(errors.New("network device is required"))
 	}
-	if c.WiFiEnabled && strings.TrimSpace(c.WiFiSSID) == "" {
-		problems = append(problems, "wifi SSID is required when wifi is enabled")
+	if c.WiFiEnabled {
+		p.add(ValidateWiFiSSID(c.WiFiSSID))
 	}
-
-	add(ValidateCPUGovernor(c.CpuGovernor))
-	add(ValidateVoiceToText(c.VoiceToText))
-
-	add(ValidateSwapPercent(c.SwapSizePercent))
-	for _, dns := range c.DnsServers {
-		add(ValidateDNSIP(dns))
-	}
-	return problemsError(problems)
+	p.add(ValidateCPUGovernor(c.CpuGovernor, GovernorOptions()))
+	p.add(ValidateVoiceToText(c.VoiceToText))
+	p.add(ValidateSwapPercent(c.SwapSizePercent))
+	p.add(ValidateDNSServers(c.DnsServers))
+	return p.err()
 }
-
-// ValidateStrict is kept as an alias for Validate for older callers.
-func (c *Config) ValidateStrict() error {
-	return c.Validate()
-}
-
-// Test seams for environment-dependent preflight checks.
-var (
-	geteuid          = os.Geteuid
-	detectDisks      = ListDisks
-	lookupAccountIDs = LookupUserIDs
-	checkUEFI        = CheckUEFI
-)
 
 // ValidateBootstrap runs common validation plus the live ArchISO requirements:
 // root, UEFI, and an existing physical target disk matching the partition
 // fields.
 func (c *Config) ValidateBootstrap() error {
-	var problems []string
-	if err := c.Validate(); err != nil {
-		if ve, ok := err.(*ValidationError); ok {
-			problems = append(problems, ve.Problems...)
-		} else {
-			problems = append(problems, err.Error())
-		}
-	}
-	if geteuid() != 0 {
-		problems = append(problems, "bootstrap requires root privileges")
-	}
-	if err := checkUEFI(); err != nil {
-		problems = append(problems, err.Error())
-	}
+	return c.validateBootstrap(os.Geteuid(), CheckUEFI, ListDisks)
+}
 
+func (c *Config) validateBootstrap(euid int, checkUEFI func() error, listDisks func() ([]DiskInfo, error)) error {
+	var p problemList
+	p.add(c.Validate())
+	if euid != 0 {
+		p.add(errors.New("bootstrap requires root privileges"))
+	}
+	p.add(checkUEFI())
 	switch {
 	case c.BlockDevice == "":
-		problems = append(problems, "target disk is required for bootstrap")
+		p.add(errors.New("target disk is required for bootstrap"))
 	case c.PartNum != 2:
-		problems = append(problems, fmt.Sprintf("target partition number must be 2 for bootstrap (got %d)", c.PartNum))
-	case c.PartNumPrefix != partNumPrefix(c.BlockDevice):
+		p.add(fmt.Errorf("target partition number must be 2 for bootstrap (got %d)", c.PartNum))
+	case c.PartNumPrefix != PartitionPrefix(c.BlockDevice):
 		// Already reported by common validation.
 	default:
-		disks, err := detectDisks()
+		disks, err := listDisks()
 		if err != nil {
-			problems = append(problems, fmt.Sprintf("cannot inspect target disk %s: %v", c.BlockDevice, err))
-		} else {
-			found := false
-			for _, disk := range disks {
-				if disk.Name == c.BlockDevice {
-					found = true
-					break
-				}
-			}
-			if !found {
-				problems = append(problems, fmt.Sprintf(
-					"target disk /dev/%s does not exist or is not a physical disk", c.BlockDevice,
-				))
-			}
+			p.add(fmt.Errorf("cannot inspect target disk %s: %v", c.BlockDevice, err))
+		} else if !slices.ContainsFunc(disks, func(d DiskInfo) bool { return d.Name == c.BlockDevice }) {
+			p.add(fmt.Errorf("target disk /dev/%s does not exist or is not a physical disk", c.BlockDevice))
 		}
 	}
-	return problemsError(problems)
+	return p.err()
 }
 
 // ValidateSync runs common validation plus the installed-system requirements:
 // root and an existing configured user with matching UID/GID.
 func (c *Config) ValidateSync() error {
-	var problems []string
-	if err := c.Validate(); err != nil {
-		if ve, ok := err.(*ValidationError); ok {
-			problems = append(problems, ve.Problems...)
-		} else {
-			problems = append(problems, err.Error())
-		}
-	}
-	if geteuid() != 0 {
-		problems = append(problems, "sync requires root privileges")
+	return c.validateSync(os.Geteuid(), LookupUserIDs)
+}
+
+func (c *Config) validateSync(euid int, lookupUserIDs func(string) (int, int, bool)) error {
+	var p problemList
+	p.add(c.Validate())
+	if euid != 0 {
+		p.add(errors.New("sync requires root privileges"))
 	}
 	if c.Username != "" {
-		uid, gid, ok := lookupAccountIDs(c.Username)
+		uid, gid, ok := lookupUserIDs(c.Username)
 		if !ok {
-			problems = append(problems, fmt.Sprintf("configured user %q does not exist on this system", c.Username))
+			p.add(fmt.Errorf("configured user %q does not exist on this system", c.Username))
 		} else if uid != c.UserID || gid != c.UserGID {
-			problems = append(problems, fmt.Sprintf(
+			p.add(fmt.Errorf(
 				"configured user %q has UID:GID %d:%d on this system but configuration has %d:%d",
 				c.Username, uid, gid, c.UserID, c.UserGID,
 			))
 		}
 	}
-	return problemsError(problems)
+	return p.err()
 }

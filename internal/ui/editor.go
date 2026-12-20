@@ -17,28 +17,15 @@ type Options struct {
 	Out            io.Writer
 	Path           string
 	PasswordPrompt PasswordPrompt
-}
-
-// Result reports whether the editor wrote the configuration.
-type Result int
-
-const (
-	ResultDiscarded Result = iota
-	ResultSaved
-)
-
-func (r Result) String() string {
-	if r == ResultSaved {
-		return "saved"
-	}
-	return "discarded"
+	detect         *detection // tests only; nil uses system detection
 }
 
 // RunConfig asks the configuration fields in order, validates each answer,
-// and atomically saves the resulting config. EOF discards without writing.
-func RunConfig(draft *config.Config, opts Options) (Result, error) {
+// and atomically saves the resulting config. It reports whether the config was
+// saved. EOF discards without writing.
+func RunConfig(draft *config.Config, opts Options) (saved bool, err error) {
 	if draft == nil {
-		return ResultDiscarded, errors.New("no configuration draft")
+		return false, errors.New("no configuration draft")
 	}
 	if opts.In == nil {
 		opts.In = os.Stdin
@@ -52,57 +39,65 @@ func RunConfig(draft *config.Config, opts Options) (Result, error) {
 	if opts.PasswordPrompt == nil {
 		opts.PasswordPrompt = SystemPasswordPrompt
 	}
-
-	p := &prompter{
-		in:    newLineReader(opts.In),
-		out:   opts.Out,
-		pw:    opts.PasswordPrompt,
-		color: colorEnabled(opts.Out),
+	d := systemDetection()
+	if opts.detect != nil {
+		d = *opts.detect
 	}
+	p := newPrompter(opts.In, opts.Out, opts.PasswordPrompt, d)
 	fmt.Fprintln(p.out, "zerno configuration (Enter keeps current, Ctrl-D discards)")
 
 	fields := []func(*prompter, *config.Config) error{
-		promptHostname,
+		func(p *prompter, c *config.Config) error {
+			return p.askText("Hostname", "", &c.Hostname, config.ValidateHostname)
+		},
 		promptUsername,
-		promptTimezone,
+		func(p *prompter, c *config.Config) error {
+			return p.askText("Timezone", "", &c.Timezone, config.ValidateTimezone)
+		},
 		promptDisk,
 		promptSwap,
-		promptSecureBoot,
+		func(p *prompter, c *config.Config) error {
+			return p.askBool("Secure Boot", &c.SecureBoot)
+		},
 		promptInterface,
 		promptWiFi,
 		promptDNS,
 		promptGovernor,
 		promptVoice,
-		promptSteam,
-		promptQemu,
+		func(p *prompter, c *config.Config) error {
+			return p.askBool("Steam", &c.Steam)
+		},
+		func(p *prompter, c *config.Config) error {
+			return p.askBool("QEMU/KVM", &c.Qemu)
+		},
 	}
 	for _, field := range fields {
 		if err := field(p, draft); err != nil {
 			fmt.Fprintln(p.out)
 			if errors.Is(err, io.EOF) {
-				return ResultDiscarded, nil
+				return false, nil
 			}
-			return ResultDiscarded, err
+			return false, err
 		}
 	}
 
 	if err := draft.Validate(); err != nil {
-		return ResultDiscarded, fmt.Errorf("validate configuration: %w", err)
+		return false, fmt.Errorf("validate configuration: %w", err)
 	}
 
 	fmt.Fprintln(p.out, "\nConfiguration to save:")
 	fmt.Fprintln(p.out, draft.String())
 	fmt.Fprintln(p.out)
-	confirmed, err := p.confirm("Save this configuration? [Enter=save, Esc/Ctrl-C=cancel] ")
+	confirmed, err := p.confirm("Save this configuration? [Enter/y=save, n=cancel] ")
 	if err != nil {
-		return ResultDiscarded, fmt.Errorf("confirm save: %w", err)
+		return false, fmt.Errorf("confirm save: %w", err)
 	}
 	if !confirmed {
-		return ResultDiscarded, nil
+		return false, nil
 	}
 
 	if err := draft.SaveTo(opts.Path); err != nil {
-		return ResultDiscarded, fmt.Errorf("save configuration: %w", err)
+		return false, fmt.Errorf("save configuration: %w", err)
 	}
-	return ResultSaved, nil
+	return true, nil
 }

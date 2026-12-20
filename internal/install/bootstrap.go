@@ -19,12 +19,13 @@ const (
 	ansiReset     = "\033[0m"
 )
 
-// confirmBootstrap is injectable for tests.
-var confirmBootstrap = steps.AskConfirmation
-
 func Bootstrap(cfg *config.Config) {
+	bootstrap(cfg, steps.AskConfirmation)
+}
+
+func bootstrap(cfg *config.Config, confirm func(string) bool) {
 	warning := fmt.Sprintf("%sWARNING: bootstrap erases all data on /dev/%s. Continue?%s", warningYellow, cfg.BlockDevice, ansiReset)
-	if !confirmBootstrap(warning) {
+	if !confirm(warning) {
 		fmt.Println("aborted")
 		return
 	}

@@ -13,19 +13,10 @@ import (
 // ErrInvalidJSON marks failures decoding parameters.json as JSON.
 var ErrInvalidJSON = errors.New("invalid JSON")
 
-func getConfigDir() string {
-	return paths.ConfDir(false)
-}
-
-// paramsFileOverride redirects getParametersFile() to a custom location;
-// used by tests. Empty means the default ~/.zerno/parameters.json.
-var paramsFileOverride string
-
-func getParametersFile() string {
-	if paramsFileOverride != "" {
-		return paramsFileOverride
-	}
-	path := filepath.Join(getConfigDir(), "parameters.json")
+// ParametersPath returns the configuration file path that zerno resolves for
+// the current environment.
+func ParametersPath() string {
+	path := filepath.Join(paths.ConfDir(false), "parameters.json")
 	// root under sudo with no config in the invoking user's home yet: fall
 	// back to the canonical /root copy that bootstrap laid down on the
 	// installed disk, so a fresh install's first `sudo zerno sync` loads it
@@ -41,19 +32,13 @@ func getParametersFile() string {
 	return path
 }
 
-// ParametersPath returns the configuration file path that zerno resolves for
-// the current environment.
-func ParametersPath() string {
-	return getParametersFile()
-}
-
 // LoadForEdit reads and decodes the resolved configuration without validating
 // fields, so the editor can open valid JSON containing invalid values for
 // correction. A missing file is not an error: exists is false and path is the
 // location a new draft should be saved to. Malformed JSON returns an error
 // wrapping ErrInvalidJSON; the file is left untouched.
 func LoadForEdit() (cfg *Config, path string, exists bool, err error) {
-	path = getParametersFile()
+	path = ParametersPath()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

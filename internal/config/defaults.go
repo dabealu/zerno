@@ -55,11 +55,6 @@ func NewDraft() *Config {
 		UserGID:         DefaultUserGID,
 		CpuGovernor:     DefaultCPUGovernor,
 		DnsServers:      slices.Clone(DNSServersDefault),
-		WiFiEnabled:     false,
-		SecureBoot:      false,
-		VoiceToText:     "",
-		Steam:           false,
-		Qemu:            false,
 		SwapSizePercent: swapPercent,
 	}
 	if uid, gid, ok := LookupUserIDs(cfg.Username); ok {

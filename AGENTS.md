@@ -62,14 +62,15 @@ Line-oriented config prompt flow (`zerno config`): asks fields in order,
 showing the current/default value with hints, validates each answer and
 re-prompts on invalid input. Enter keeps the current value (except invalid
 loaded values, which must be fixed); EOF/Ctrl-D discards without writing. After
-all prompts succeed it prints a JSON preview and saves only on Enter
-confirmation (Esc/Ctrl-C cancels). Wi-Fi passwords use `systemd-ask-password`
-masked input (Enter keeps, nonempty replaces) and previews use only
-`config.MaskedPassword`. Prompts lead with a green `>` marker and show current
-values in grey `[...]`; ANSI colors are used only on a terminal when `TERM` is
-neither empty nor `dumb` and `NO_COLOR` is unset. Input/output/password prompts
-are injectable for tests; config validation, detection and saving stay in
-`internal/config`. No full-screen rendering or third-party dependencies.
+all prompts succeed it prints a JSON preview and saves only after confirmation
+(Enter/y/yes saves, n/no cancels; Ctrl-C uses the terminal's normal interrupt).
+Wi-Fi passwords use `systemd-ask-password` masked input (Enter keeps, nonempty
+replaces) and previews use only `config.MaskedPassword`. Prompts lead with a
+green `>` marker and show current values in grey `[...]`; ANSI colors are used
+when `TERM` is neither empty nor `dumb` and `NO_COLOR` is unset. Input/output/
+password prompts are injectable for tests; config validation, detection and
+saving stay in `internal/config`. No full-screen rendering or third-party
+dependencies.
 
 ## Code Conventions
 

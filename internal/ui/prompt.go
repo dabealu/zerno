@@ -16,17 +16,26 @@ const (
 	ansiValue    = "\x1b[90m"
 )
 
-type lineReader struct {
-	r      *bufio.Reader
-	source io.Reader
+type prompter struct {
+	in     *bufio.Reader
+	out    io.Writer
+	pw     PasswordPrompt
+	color  bool
+	detect detection
 }
 
-func newLineReader(r io.Reader) *lineReader {
-	return &lineReader{r: bufio.NewReader(r), source: r}
+func newPrompter(in io.Reader, out io.Writer, pw PasswordPrompt, detect detection) *prompter {
+	return &prompter{
+		in:     bufio.NewReader(in),
+		out:    out,
+		pw:     pw,
+		color:  colorEnabled(),
+		detect: detect,
+	}
 }
 
-func (l *lineReader) ReadLine() (string, error) {
-	line, err := l.r.ReadString('\n')
+func (p *prompter) readLine() (string, error) {
+	line, err := p.in.ReadString('\n')
 	if err != nil {
 		if errors.Is(err, io.EOF) {
 			if line == "" {
@@ -39,16 +48,9 @@ func (l *lineReader) ReadLine() (string, error) {
 	return strings.TrimRight(line, "\r\n"), nil
 }
 
-type prompter struct {
-	in    *lineReader
-	out   io.Writer
-	pw    PasswordPrompt
-	color bool
-}
-
 func (p *prompter) ask(label string) (string, error) {
 	fmt.Fprint(p.out, label)
-	line, err := p.in.ReadLine()
+	line, err := p.readLine()
 	if err != nil {
 		return "", err
 	}
@@ -59,21 +61,14 @@ func (p *prompter) printError(err error) {
 	fmt.Fprintf(p.out, "error: %v\n", err)
 }
 
-// colorEnabled keeps ANSI styling opt-in for real terminals and honors the
-// usual opt-outs. Basic terminals without color still get the plain marker.
-func colorEnabled(out io.Writer) bool {
+// colorEnabled disables ANSI styling when NO_COLOR is set or TERM is empty
+// or dumb.
+func colorEnabled() bool {
 	if _, ok := os.LookupEnv("NO_COLOR"); ok {
 		return false
 	}
-	if term := os.Getenv("TERM"); term == "" || term == "dumb" {
-		return false
-	}
-	file, ok := out.(*os.File)
-	if !ok {
-		return false
-	}
-	_, err := getTermios(int(file.Fd()))
-	return err == nil
+	term := os.Getenv("TERM")
+	return term != "" && term != "dumb"
 }
 
 func (p *prompter) style(code, text string) string {
@@ -97,46 +92,86 @@ func (p *prompter) promptLabel(label, current, hint string) string {
 	return p.marker() + " " + label + ": "
 }
 
-// askValidated prompts for a value, retrying until validate accepts it. Empty
-// input keeps current (which is still validated, so invalid loaded values must
-// be corrected). changed reports whether the user entered a new value.
-func (p *prompter) askValidated(label, hint, current string, validate func(string) error) (value string, changed bool, err error) {
+func (p *prompter) askValidated(label, hint, current string, validate func(string) error) (string, error) {
 	for {
 		input, err := p.ask(p.promptLabel(label, current, hint))
 		if err != nil {
-			return "", false, err
+			return "", err
 		}
-		value, changed = current, false
+		value := current
 		if input != "" {
-			value, changed = input, true
+			value = input
 		}
 		if err := validate(value); err != nil {
 			p.printError(err)
 			continue
 		}
-		return value, changed, nil
+		return value, nil
 	}
 }
 
-func (p *prompter) askBool(label string, current bool) (bool, error) {
+func (p *prompter) askText(label, hint string, dst *string, validate func(string) error) error {
+	value, err := p.askValidated(label, hint, *dst, validate)
+	if err != nil {
+		return err
+	}
+	*dst = value
+	return nil
+}
+
+// parseYesNo recognizes the explicit yes/no answers shared by boolean fields
+// and the save confirmation.
+func parseYesNo(input string) (value, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(input)) {
+	case "y", "yes":
+		return true, true
+	case "n", "no":
+		return false, true
+	default:
+		return false, false
+	}
+}
+
+// confirm asks whether to save. Enter/y/yes saves, n/no cancels, and EOF
+// cancels; Ctrl-C is the terminal's normal interrupt and writes nothing.
+func (p *prompter) confirm(label string) (bool, error) {
+	prompt := p.marker() + " " + label
+	for {
+		input, err := p.ask(prompt)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				fmt.Fprintln(p.out)
+				return false, nil
+			}
+			return false, err
+		}
+		if input == "" {
+			return true, nil
+		}
+		if value, ok := parseYesNo(input); ok {
+			return value, nil
+		}
+		fmt.Fprintln(p.out, "enter or y to save, n to cancel")
+	}
+}
+
+func (p *prompter) askBool(label string, dst *bool) error {
 	display := "false"
-	if current {
+	if *dst {
 		display = "true"
 	}
 	for {
 		input, err := p.ask(p.promptLabel(label, display, "y/n"))
 		if err != nil {
-			return false, err
+			return err
 		}
-		switch strings.ToLower(input) {
-		case "":
-			return current, nil
-		case "y", "yes", "true", "1":
-			return true, nil
-		case "n", "no", "false", "0":
-			return false, nil
-		default:
-			p.printError(errors.New("enter y or n"))
+		if input == "" {
+			return nil
 		}
+		if value, ok := parseYesNo(input); ok {
+			*dst = value
+			return nil
+		}
+		p.printError(errors.New("enter y or n"))
 	}
 }

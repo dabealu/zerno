@@ -10,53 +10,43 @@ import (
 	"zerno/internal/config"
 )
 
-// Detection seams used by field prompts; overridden in tests.
-var (
-	lookupUserIDs           = config.LookupUserIDs
-	recommendedSwapPercent  = config.RecommendedSwapPercent
-	listDisks               = config.ListDisks
-	listNetworkInterfaces   = config.ListNetworkInterfaces
-	resolvePersistentNetDev = config.ResolvePersistentNetDev
-	governorOptions         = config.GovernorOptions
-)
+// detection groups environment lookups so prompt behavior is injectable in
+// tests without package-global overrides.
+type detection struct {
+	lookupUserIDs           func(string) (int, int, bool)
+	recommendedSwapPercent  func() (int, error)
+	listDisks               func() ([]config.DiskInfo, error)
+	listNetworkInterfaces   func() ([]string, error)
+	resolvePersistentNetDev func(string) (string, error)
+	governorOptions         func() []string
+}
 
-func promptHostname(p *prompter, cfg *config.Config) error {
-	value, _, err := p.askValidated("Hostname", "", cfg.Hostname, config.ValidateHostname)
-	if err != nil {
-		return err
+func systemDetection() detection {
+	return detection{
+		lookupUserIDs:           config.LookupUserIDs,
+		recommendedSwapPercent:  config.RecommendedSwapPercent,
+		listDisks:               config.ListDisks,
+		listNetworkInterfaces:   config.ListNetworkInterfaces,
+		resolvePersistentNetDev: config.ResolvePersistentNetDev,
+		governorOptions:         config.GovernorOptions,
 	}
-	cfg.Hostname = value
-	return nil
 }
 
 func promptUsername(p *prompter, cfg *config.Config) error {
-	value, changed, err := p.askValidated("Username", "", cfg.Username, config.ValidateUsername)
-	if err != nil {
+	username, err := p.askValidated("Username", "", cfg.Username, config.ValidateUsername)
+	if err != nil || username == cfg.Username {
 		return err
 	}
-	if !changed {
-		return nil
-	}
-	cfg.Username = value
+	cfg.Username = username
 	// Resolve an existing local account's UID/GID instead of assuming 1000.
-	if uid, gid, ok := lookupUserIDs(cfg.Username); ok {
-		cfg.UserID = uid
-		cfg.UserGID = gid
+	if uid, gid, ok := p.detect.lookupUserIDs(username); ok {
+		cfg.UserID, cfg.UserGID = uid, gid
 	}
-	return nil
-}
-
-func promptTimezone(p *prompter, cfg *config.Config) error {
-	value, _, err := p.askValidated("Timezone", "", cfg.Timezone, config.ValidateTimezone)
-	if err != nil {
-		return err
-	}
-	cfg.Timezone = value
 	return nil
 }
 
 func promptDisk(p *prompter, cfg *config.Config) error {
-	disks, detectErr := listDisks()
+	disks, detectErr := p.detect.listDisks()
 	switch {
 	case detectErr != nil:
 		fmt.Fprintf(p.out, "warning: %v\n", detectErr)
@@ -87,7 +77,7 @@ func promptDisk(p *prompter, cfg *config.Config) error {
 			return err
 		}
 		if input == "" {
-			if err := validateDiskState(cfg); err != nil {
+			if err := config.ValidateDisk(cfg.BlockDevice, cfg.PartNum, cfg.PartNumPrefix); err != nil {
 				p.printError(err)
 				continue
 			}
@@ -116,27 +106,9 @@ func promptDisk(p *prompter, cfg *config.Config) error {
 	}
 }
 
-func validateDiskState(cfg *config.Config) error {
-	if cfg.BlockDevice == "" {
-		return nil
-	}
-	if err := config.ValidateBlockDevice(cfg.BlockDevice); err != nil {
-		return err
-	}
-	if cfg.PartNum <= 0 {
-		return fmt.Errorf("invalid partition number: %d", cfg.PartNum)
-	}
-	want := config.PartitionPrefix(cfg.BlockDevice)
-	if cfg.PartNumPrefix != want {
-		return fmt.Errorf("invalid partition prefix %q for block device %q (expected %q)",
-			cfg.PartNumPrefix, cfg.BlockDevice, want)
-	}
-	return nil
-}
-
 func promptSwap(p *prompter, cfg *config.Config) error {
 	hint := "0-100, 0 disables"
-	if recommended, err := recommendedSwapPercent(); err == nil {
+	if recommended, err := p.detect.recommendedSwapPercent(); err == nil {
 		hint = fmt.Sprintf("0-100, 0 disables; recommended %d", recommended)
 	}
 	current := strconv.Itoa(cfg.SwapSizePercent)
@@ -167,17 +139,8 @@ func promptSwap(p *prompter, cfg *config.Config) error {
 	}
 }
 
-func promptSecureBoot(p *prompter, cfg *config.Config) error {
-	value, err := p.askBool("Secure Boot", cfg.SecureBoot)
-	if err != nil {
-		return err
-	}
-	cfg.SecureBoot = value
-	return nil
-}
-
 func promptInterface(p *prompter, cfg *config.Config) error {
-	interfaces, detectErr := listNetworkInterfaces()
+	interfaces, detectErr := p.detect.listNetworkInterfaces()
 	switch {
 	case detectErr != nil:
 		fmt.Fprintf(p.out, "warning: %v\n", detectErr)
@@ -217,7 +180,7 @@ func promptInterface(p *prompter, cfg *config.Config) error {
 			continue
 		}
 		selected := interfaces[choice-1]
-		persistent, resolveErr := resolvePersistentNetDev(selected)
+		persistent, resolveErr := p.detect.resolvePersistentNetDev(selected)
 		if resolveErr != nil {
 			p.printError(resolveErr)
 			continue
@@ -230,49 +193,35 @@ func promptInterface(p *prompter, cfg *config.Config) error {
 }
 
 func interfaceDisplay(cfg *config.Config) string {
-	if cfg.NetDevISO == "" && cfg.NetDev == "" {
+	name := cfg.NetDevISO
+	if cfg.NetDev != "" {
+		if name != "" {
+			name += " -> "
+		}
+		name += cfg.NetDev
+	}
+	if name == "" {
 		return "not selected"
 	}
 	kind := "Ethernet"
 	if config.IsWirelessInterface(cfg.NetDevISO) || (cfg.NetDevISO == "" && cfg.WiFiEnabled) {
 		kind = "WiFi"
 	}
-	switch {
-	case cfg.NetDevISO == "":
-		return fmt.Sprintf("%s (%s)", cfg.NetDev, kind)
-	case cfg.NetDev == "":
-		return fmt.Sprintf("%s (%s)", cfg.NetDevISO, kind)
-	default:
-		return fmt.Sprintf("%s -> %s (%s)", cfg.NetDevISO, cfg.NetDev, kind)
-	}
-}
-
-func validateSSID(v string) error {
-	if strings.TrimSpace(v) == "" {
-		return errors.New("wifi SSID is required")
-	}
-	return nil
+	return fmt.Sprintf("%s (%s)", name, kind)
 }
 
 func promptWiFi(p *prompter, cfg *config.Config) error {
 	if !cfg.WiFiEnabled {
 		return nil
 	}
-	ssid, _, err := p.askValidated("WiFi SSID", "required", cfg.WiFiSSID, validateSSID)
-	if err != nil {
+	if err := p.askText("WiFi SSID", "required", &cfg.WiFiSSID, config.ValidateWiFiSSID); err != nil {
 		return err
 	}
-	cfg.WiFiSSID = ssid
-	return promptPassword(p, cfg)
-}
-
-func promptPassword(p *prompter, cfg *config.Config) error {
 	current := "not set (open network)"
 	if cfg.WiFiPassword != "" {
 		current = config.MaskedPassword
 	}
-	prompt := p.promptLabel("WiFi password", current, "")
-	result, err := p.pw(prompt)
+	result, err := p.pw(p.promptLabel("WiFi password", current, ""))
 	if err != nil {
 		p.printError(fmt.Errorf("password prompt failed: %w", err))
 		return nil
@@ -294,15 +243,6 @@ func displayDNS(servers []string) string {
 	return strings.Join(servers, ", ")
 }
 
-func validateDNSList(servers []string) error {
-	for _, server := range servers {
-		if err := config.ValidateDNSIP(server); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func promptDNS(p *prompter, cfg *config.Config) error {
 	current := displayDNS(cfg.DnsServers)
 	for {
@@ -312,13 +252,13 @@ func promptDNS(p *prompter, cfg *config.Config) error {
 		}
 		switch strings.ToLower(input) {
 		case "":
-			if err := validateDNSList(cfg.DnsServers); err != nil {
+			if err := config.ValidateDNSServers(cfg.DnsServers); err != nil {
 				p.printError(err)
 				continue
 			}
 			return nil
-		case "d", "default", "defaults":
-			cfg.DnsServers = append([]string{}, config.DNSServersDefault...)
+		case "d", "default":
+			cfg.DnsServers = slices.Clone(config.DNSServersDefault)
 			return nil
 		case "h", "dhcp":
 			cfg.DnsServers = []string{}
@@ -336,14 +276,11 @@ func promptDNS(p *prompter, cfg *config.Config) error {
 }
 
 func promptGovernor(p *prompter, cfg *config.Config) error {
-	options := governorOptions()
+	options := p.detect.governorOptions()
 	hint := fmt.Sprintf("options: %s", strings.Join(options, ", "))
-	value, _, err := p.askValidated("CPU governor", hint, cfg.CpuGovernor, config.ValidateCPUGovernor)
-	if err != nil {
-		return err
-	}
-	cfg.CpuGovernor = value
-	return nil
+	return p.askText("CPU governor", hint, &cfg.CpuGovernor, func(v string) error {
+		return config.ValidateCPUGovernor(v, options)
+	})
 }
 
 func promptVoice(p *prompter, cfg *config.Config) error {
@@ -375,22 +312,4 @@ func promptVoice(p *prompter, cfg *config.Config) error {
 		cfg.VoiceToText = value
 		return nil
 	}
-}
-
-func promptSteam(p *prompter, cfg *config.Config) error {
-	value, err := p.askBool("Steam", cfg.Steam)
-	if err != nil {
-		return err
-	}
-	cfg.Steam = value
-	return nil
-}
-
-func promptQemu(p *prompter, cfg *config.Config) error {
-	value, err := p.askBool("QEMU/KVM", cfg.Qemu)
-	if err != nil {
-		return err
-	}
-	cfg.Qemu = value
-	return nil
 }

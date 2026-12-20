@@ -181,30 +181,24 @@ func commandLabel(name string, args ...string) (label string, secrets []string) 
 	tokens = append(tokens, args...)
 
 	display := make([]string, 0, len(tokens))
-	maskNext := false
-	for _, tok := range tokens {
-		if maskNext {
-			display = append(display, "********")
-			if tok != "" {
-				secrets = append(secrets, tok)
+	for i := 0; i < len(tokens); i++ {
+		token := tokens[i]
+		switch {
+		case token == "--passphrase" && i+1 < len(tokens):
+			display = append(display, token, "********")
+			i++
+			if tokens[i] != "" {
+				secrets = append(secrets, tokens[i])
 			}
-			maskNext = false
-			continue
-		}
-		if tok == "--passphrase" {
-			display = append(display, tok)
-			maskNext = true
-			continue
-		}
-		if strings.HasPrefix(tok, "--passphrase=") {
-			val := strings.TrimPrefix(tok, "--passphrase=")
+		case strings.HasPrefix(token, "--passphrase="):
+			value := strings.TrimPrefix(token, "--passphrase=")
 			display = append(display, "--passphrase=********")
-			if val != "" {
-				secrets = append(secrets, val)
+			if value != "" {
+				secrets = append(secrets, value)
 			}
-			continue
+		default:
+			display = append(display, token)
 		}
-		display = append(display, tok)
 	}
 	return strings.Join(display, " "), secrets
 }
@@ -218,21 +212,11 @@ func redactSecrets(s string, secrets []string) string {
 	return s
 }
 
-func RunCmd(name string, args ...string) (string, error) {
+func runCmd(dir, name string, args ...string) (string, error) {
 	label, secrets := commandLabel(name, args...)
-	log.Printf("cmd: %s", label)
-	out, err := exec.Command(name, args...).CombinedOutput()
-	if err != nil {
-		safeOut := redactSecrets(string(out), secrets)
-		return safeOut, runFailure(label, safeOut, err)
+	if dir != "" {
+		label = fmt.Sprintf("(in %s) %s", dir, label)
 	}
-	return string(out), nil
-}
-
-// RunCmdIn runs a command with working directory dir (same semantics as RunCmd).
-func RunCmdIn(dir, name string, args ...string) (string, error) {
-	label, secrets := commandLabel(name, args...)
-	label = fmt.Sprintf("(in %s) %s", dir, label)
 	log.Printf("cmd: %s", label)
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
@@ -242,6 +226,15 @@ func RunCmdIn(dir, name string, args ...string) (string, error) {
 		return safeOut, runFailure(label, safeOut, err)
 	}
 	return string(out), nil
+}
+
+func RunCmd(name string, args ...string) (string, error) {
+	return runCmd("", name, args...)
+}
+
+// RunCmdIn runs a command with working directory dir (same semantics as RunCmd).
+func RunCmdIn(dir, name string, args ...string) (string, error) {
+	return runCmd(dir, name, args...)
 }
 
 func RunShell(script string) (string, error) {
