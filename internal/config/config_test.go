@@ -69,45 +69,36 @@ func TestConfigStringMasksPassword(t *testing.T) {
 	cfg := validConfig()
 	cfg.WiFiPassword = "super-secret-password"
 	s := cfg.String()
-	if strings.Contains(s, cfg.WiFiPassword) {
-		t.Fatal("String() leaked WiFi password")
-	}
-	if !strings.Contains(s, `"WiFiPassword": "`+MaskedPassword+`"`) {
-		t.Errorf("String() missing masked password: %s", s)
+	if strings.Contains(s, cfg.WiFiPassword) || !strings.Contains(s, `"WiFiPassword": "`+MaskedPassword+`"`) {
+		t.Errorf("String() masking wrong: %s", s)
 	}
 	if cfg.WiFiPassword != "super-secret-password" {
 		t.Fatal("String() modified the actual password")
 	}
-
 	cfg.WiFiPassword = ""
-	s = cfg.String()
-	if !strings.Contains(s, `"WiFiPassword": ""`) || strings.Contains(s, MaskedPassword) {
+	if s = cfg.String(); !strings.Contains(s, `"WiFiPassword": ""`) || strings.Contains(s, MaskedPassword) {
 		t.Errorf("empty password should render as empty, got: %s", s)
 	}
 }
 
 func TestNewDraftDefaults(t *testing.T) {
 	cfg := NewDraft()
-	wantSwap := 60
+	wantSwap, wantUID, wantGID := 60, 1000, 1000
 	if pct, err := RecommendedSwapPercent(); err == nil {
 		wantSwap = pct
 	}
-	wantUID, wantGID := 1000, 1000
 	if uid, gid, ok := LookupUserIDs(DefaultUsername); ok {
 		wantUID, wantGID = uid, gid
 	}
-	if cfg.Timezone != DefaultTimezone || cfg.Hostname != DefaultHostname ||
-		cfg.Username != DefaultUsername || cfg.CpuGovernor != DefaultCPUGovernor ||
-		cfg.UserID != wantUID || cfg.UserGID != wantGID ||
+	if cfg.Timezone != DefaultTimezone || cfg.Hostname != DefaultHostname || cfg.Username != DefaultUsername ||
+		cfg.CpuGovernor != DefaultCPUGovernor || cfg.UserID != wantUID || cfg.UserGID != wantGID ||
 		cfg.SwapSizePercent != wantSwap {
 		t.Errorf("new draft defaults = %+v", cfg)
 	}
-	if cfg.WiFiEnabled || cfg.SecureBoot || cfg.Steam || cfg.Qemu || cfg.VoiceToText != "" {
-		t.Errorf("new draft optional flags not defaults: %+v", cfg)
-	}
-	if cfg.BlockDevice != "" || cfg.PartNum != 0 || cfg.PartNumPrefix != "" ||
+	if cfg.WiFiEnabled || cfg.SecureBoot || cfg.Steam || cfg.Qemu || cfg.VoiceToText != "" ||
+		cfg.BlockDevice != "" || cfg.PartNum != 0 || cfg.PartNumPrefix != "" ||
 		cfg.NetDev != "" || cfg.NetDevISO != "" {
-		t.Errorf("new draft disk/interface should be unselected: %+v", cfg)
+		t.Errorf("new draft optional fields not defaults: %+v", cfg)
 	}
 	eqSlice(t, "NewDraft DnsServers", cfg.DnsServers, DNSServersDefault)
 	cfg.DnsServers[0] = "changed"
@@ -393,31 +384,23 @@ func TestSaveTo(t *testing.T) {
 		strings.Contains(string(data), "Home Network") {
 		t.Errorf("replacement content = %s", data)
 	}
-}
 
-func TestSaveToValidationFailurePreservesExisting(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "parameters.json")
+	// Validation failures leave existing files alone and create nothing.
 	writeTestFile(t, path, `{"old": true}`)
 	invalid := validConfig()
 	invalid.Hostname = ""
-	if err := invalid.SaveTo(path); err == nil {
-		t.Fatal("SaveTo accepted invalid config")
+	for _, target := range []string{path, filepath.Join(dir, "new", "parameters.json")} {
+		if err := invalid.SaveTo(target); err == nil {
+			t.Fatalf("SaveTo accepted invalid config for %s", target)
+		}
 	}
 	if got, _ := os.ReadFile(path); string(got) != `{"old": true}` {
 		t.Errorf("existing file changed on validation failure: %q", got)
 	}
-
-	newPath := filepath.Join(dir, "new", "parameters.json")
-	if err := invalid.SaveTo(newPath); err == nil {
-		t.Fatal("SaveTo accepted invalid config at new path")
-	}
-	if _, err := os.Stat(newPath); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dir, "new", "parameters.json")); !os.IsNotExist(err) {
 		t.Errorf("SaveTo created file on validation failure: %v", err)
 	}
-}
 
-func TestSaveToWriteError(t *testing.T) {
 	blocker := filepath.Join(t.TempDir(), "file")
 	writeTestFile(t, blocker, "not a directory")
 	if err := validConfig().SaveTo(filepath.Join(blocker, "parameters.json")); err == nil {
@@ -435,35 +418,26 @@ func TestValidateBootstrap(t *testing.T) {
 	if err := validConfig().validateBootstrap(0, okUEFI, okDisks); err != nil {
 		t.Fatalf("valid bootstrap config rejected: %v", err)
 	}
-
-	diskless := validConfig()
-	diskless.BlockDevice, diskless.PartNum, diskless.PartNumPrefix = "", 0, ""
-	wrongPart := validConfig()
-	wrongPart.PartNum = 1
-	missingDisk := validConfig()
-	missingDisk.BlockDevice = "sdb"
-	nvme := validConfig()
-	nvme.BlockDevice, nvme.PartNumPrefix = "nvme0n1", ""
-
-	cases := []struct {
-		name  string
-		cfg   *Config
-		euid  int
-		uefi  func() error
-		disks func() ([]DiskInfo, error)
-		want  string
+	for _, tc := range []struct {
+		name   string
+		mutate func(*Config)
+		euid   int
+		uefi   func() error
+		disks  func() ([]DiskInfo, error)
+		want   string
 	}{
-		{"non-root", validConfig(), 1000, okUEFI, okDisks, "requires root"},
-		{"UEFI missing", validConfig(), 0, func() error { return errors.New("UEFI missing") }, okDisks, "UEFI missing"},
-		{"diskless", diskless, 0, okUEFI, okDisks, "target disk is required"},
-		{"wrong partition", wrongPart, 0, okUEFI, okDisks, "partition number must be 2"},
-		{"missing disk", missingDisk, 0, okUEFI, okDisks, "does not exist"},
-		{"detect failure", validConfig(), 0, okUEFI, func() ([]DiskInfo, error) { return nil, errors.New("lsblk failed") }, "lsblk failed"},
-		{"prefix mismatch", nvme, 0, okUEFI, okDisks, "invalid partition prefix"},
-	}
-	for _, tc := range cases {
+		{"non-root", func(*Config) {}, 1000, okUEFI, okDisks, "requires root"},
+		{"UEFI missing", func(*Config) {}, 0, func() error { return errors.New("UEFI missing") }, okDisks, "UEFI missing"},
+		{"diskless", func(c *Config) { c.BlockDevice, c.PartNum, c.PartNumPrefix = "", 0, "" }, 0, okUEFI, okDisks, "target disk is required"},
+		{"wrong partition", func(c *Config) { c.PartNum = 1 }, 0, okUEFI, okDisks, "partition number must be 2"},
+		{"missing disk", func(c *Config) { c.BlockDevice = "sdb" }, 0, okUEFI, okDisks, "does not exist"},
+		{"detect failure", func(*Config) {}, 0, okUEFI, func() ([]DiskInfo, error) { return nil, errors.New("lsblk failed") }, "lsblk failed"},
+		{"prefix mismatch", func(c *Config) { c.BlockDevice, c.PartNumPrefix = "nvme0n1", "" }, 0, okUEFI, okDisks, "invalid partition prefix"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := tc.cfg.validateBootstrap(tc.euid, tc.uefi, tc.disks)
+			cfg := validConfig()
+			tc.mutate(cfg)
+			err := cfg.validateBootstrap(tc.euid, tc.uefi, tc.disks)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("validateBootstrap error = %v, want substring %q", err, tc.want)
 			}
@@ -472,42 +446,28 @@ func TestValidateBootstrap(t *testing.T) {
 }
 
 func TestValidateSync(t *testing.T) {
-	okLookup := func(username string) (int, int, bool) {
-		if username == "user" {
-			return 1000, 1000, true
-		}
-		return 0, 0, false
-	}
+	okLookup := func(username string) (int, int, bool) { return 1000, 1000, username == "user" }
 	diskless := validConfig()
 	diskless.BlockDevice, diskless.PartNum, diskless.PartNumPrefix = "", 0, ""
 	if err := diskless.validateSync(0, okLookup); err != nil {
 		t.Fatalf("diskless sync rejected: %v", err)
 	}
-
-	missingUser := validConfig()
-	missingUser.Username = "ghost"
-	uidMismatch := validConfig()
-	uidMismatch.UserID = 1001
-	gidMismatch := validConfig()
-	gidMismatch.UserGID = 1001
-	invalidCommon := validConfig()
-	invalidCommon.Hostname = ""
-
-	cases := []struct {
-		name string
-		cfg  *Config
-		euid int
-		want string
+	for _, tc := range []struct {
+		name   string
+		mutate func(*Config)
+		euid   int
+		want   string
 	}{
-		{"non-root", diskless, 1000, "requires root"},
-		{"missing user", missingUser, 0, "does not exist"},
-		{"uid mismatch", uidMismatch, 0, "UID:GID 1000:1000"},
-		{"gid mismatch", gidMismatch, 0, "UID:GID 1000:1000"},
-		{"common validation", invalidCommon, 0, "hostname is required"},
-	}
-	for _, tc := range cases {
+		{"non-root", func(*Config) {}, 1000, "requires root"},
+		{"missing user", func(c *Config) { c.Username = "ghost" }, 0, "does not exist"},
+		{"uid mismatch", func(c *Config) { c.UserID = 1001 }, 0, "UID:GID 1000:1000"},
+		{"gid mismatch", func(c *Config) { c.UserGID = 1001 }, 0, "UID:GID 1000:1000"},
+		{"common validation", func(c *Config) { c.Hostname = "" }, 0, "hostname is required"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := tc.cfg.validateSync(tc.euid, okLookup)
+			cfg := validConfig()
+			tc.mutate(cfg)
+			err := cfg.validateSync(tc.euid, okLookup)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("validateSync error = %v, want substring %q", err, tc.want)
 			}

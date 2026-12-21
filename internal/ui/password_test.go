@@ -21,60 +21,49 @@ func TestSystemPasswordPromptCommandAndIO(t *testing.T) {
 		t.Errorf("trimPasswordOutput = %q", got)
 	}
 	if got := trimPasswordOutput("two\n\n"); got != "two\n" {
-		t.Errorf("trimPasswordOutput should strip only one trailing newline, got %q", got)
+		t.Errorf("trimPasswordOutput stripped too much: %q", got)
 	}
 
 	capture := filepath.Join(t.TempDir(), "stdin-capture")
+	stderrCapture := filepath.Join(t.TempDir(), "stderr-capture")
 	installAskPass(t, `#!/bin/sh
-if [ "$#" -ne 4 ] || [ "$1" != "--emoji=no" ] || [ "$2" != "--echo=masked" ] || [ "$3" != "--timeout=0" ] || [ "$4" != "> WiFi password [********]: " ]; then
-  echo "bad args: $@" >&2
-  exit 9
-fi
+[ "$#" -eq 4 ] && [ "$1" = "--emoji=no" ] && [ "$2" = "--echo=masked" ] && [ "$3" = "--timeout=0" ] && [ "$4" = "> WiFi password [********]: " ] || exit 9
 cat > "`+capture+`"
 echo "stderr-prompt" >&2
 printf ' space pass \n'
 `)
 
-	stderrR, stderrW, err := os.Pipe()
+	inPath := filepath.Join(t.TempDir(), "stdin")
+	if err := os.WriteFile(inPath, []byte("typed input\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	in, err := os.Open(inPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldStderr := os.Stderr
-	os.Stderr = stderrW
-	t.Cleanup(func() { os.Stderr = oldStderr })
-
-	stdinFile, err := os.CreateTemp(t.TempDir(), "stdin")
+	errOut, err := os.Create(stderrCapture)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := stdinFile.WriteString("typed input\n"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := stdinFile.Seek(0, 0); err != nil {
-		t.Fatal(err)
-	}
-	oldStdin := os.Stdin
-	os.Stdin = stdinFile
-	t.Cleanup(func() { os.Stdin = oldStdin; stdinFile.Close() })
+	oldIn, oldErr := os.Stdin, os.Stderr
+	os.Stdin, os.Stderr = in, errOut
+	t.Cleanup(func() {
+		os.Stdin, os.Stderr = oldIn, oldErr
+		in.Close()
+		errOut.Close()
+	})
 
 	got, err := SystemPasswordPrompt("> WiFi password [********]: ")
-	stderrW.Close()
-	os.Stderr = oldStderr
-	stderrData := make([]byte, 256)
-	n, _ := stderrR.Read(stderrData)
-	stderrR.Close()
-
 	if err != nil {
 		t.Fatalf("SystemPasswordPrompt error = %v", err)
 	}
 	if got != " space pass " {
 		t.Errorf("password output = %q, want only trailing newline stripped", got)
 	}
-	if string(stderrData[:n]) != "stderr-prompt\n" {
-		t.Errorf("stderr not attached/forwarded: %q", stderrData[:n])
-	}
-	if captured, err := os.ReadFile(capture); err != nil || string(captured) != "typed input\n" {
-		t.Errorf("stdin not attached: capture=%q err=%v", captured, err)
+	for path, want := range map[string]string{capture: "typed input\n", stderrCapture: "stderr-prompt\n"} {
+		if data, err := os.ReadFile(path); err != nil || string(data) != want {
+			t.Errorf("%s = %q, %v, want %q", filepath.Base(path), data, err, want)
+		}
 	}
 }
 

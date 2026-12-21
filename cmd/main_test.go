@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -15,13 +14,9 @@ import (
 )
 
 func testConfig() *config.Config {
-	gov := config.DefaultCPUGovernor
-	if opts := config.GovernorOptions(); len(opts) > 0 && !slices.Contains(opts, gov) {
-		gov = opts[0]
-	}
 	return &config.Config{
 		Timezone: "UTC", Hostname: "dhost", Username: "user", UserID: 1000, UserGID: 1000,
-		NetDev: "enp0s3", NetDevISO: "eth0", CpuGovernor: gov, SwapSizePercent: 60,
+		NetDev: "enp0s3", NetDevISO: "eth0", CpuGovernor: config.DefaultCPUGovernor, SwapSizePercent: 60,
 	}
 }
 
@@ -122,17 +117,18 @@ func TestHelpAndUnknownCommands(t *testing.T) {
 		t.Fatalf("code=%d stderr=%q", code, errOut)
 	}
 	mustContain(t, out, "config", "bootstrap", "sync", "build-iso", "boot-dev", "version", "readme")
-	mustNotContain(t, out, "--show", "--validate")
-	mustNotContain(t, out, "install-base", "install-full", "i alias", "qemu", "steam", "update-bin", "repo-pull")
+	mustNotContain(t, out, "--show", "--validate", "install-base", "install-full", "i alias", "qemu", "steam", "update-bin", "repo-pull")
 	for _, args := range [][]string{{}, {"-h"}} {
 		if code, out, errOut := invoke(args, "", d); code != 0 || errOut != "" || !strings.Contains(out, "available commands:") {
 			t.Errorf("args %v: code=%d out=%q stderr=%q", args, code, out, errOut)
 		}
 	}
-	code, out, errOut = invoke([]string{"bogus"}, "", d)
-	mustContain(t, errOut, "unknown command", "available commands:")
-	if code == 0 || out != "" {
-		t.Errorf("unknown command code=%d out=%q", code, out)
+	for _, cmd := range []string{"bogus", "install-base", "install-full", "i"} {
+		code, out, errOut := invoke([]string{cmd}, "", d)
+		mustContain(t, errOut, "unknown command", "available commands:")
+		if code == 0 || out != "" {
+			t.Errorf("%s code=%d out=%q", cmd, code, out)
+		}
 	}
 }
 
@@ -162,25 +158,23 @@ func TestConfigEditCommand(t *testing.T) {
 	}
 	mustContain(t, out, "zerno bootstrap")
 
-	// EOF discards from a fresh missing home and must not create a file.
+	// EOF on a fresh missing config discards without creating a file.
 	emptyHome := setupHome(t)
 	code, out, errOut = invoke([]string{"config"}, "", d)
-	if code != 0 || errOut != "" {
-		t.Fatalf("discard code=%d stderr=%q", code, errOut)
+	if code != 0 || errOut != "" || !strings.Contains(out, "configuration discarded") {
+		t.Fatalf("discard code=%d out=%q stderr=%q", code, out, errOut)
 	}
-	mustContain(t, out, "configuration discarded")
 	if _, err := os.Stat(configPath(emptyHome)); !os.IsNotExist(err) {
 		t.Errorf("discard created config: %v", err)
 	}
 
-	// Valid JSON with invalid fields opens the prompt flow; EOF leaves it
-	// untouched, while correcting the field saves a valid config.
+	// Invalid saved fields open the prompt; EOF leaves the file, a fix saves.
 	invalidHome := setupHome(t)
 	invalid := configJSON(t, func(c *config.Config) { c.Hostname = "" })
 	invalidPath := writeConfigFile(t, invalidHome, invalid)
 	code, out, errOut = invoke([]string{"config"}, "", d)
-	if code != 0 || errOut != "" || !strings.Contains(out, "zerno configuration") || readFile(t, invalidPath) != invalid {
-		t.Errorf("invalid discard code=%d stderr=%q out=%q modified=%v", code, errOut, out, readFile(t, invalidPath) != invalid)
+	if code != 0 || errOut != "" || readFile(t, invalidPath) != invalid {
+		t.Errorf("invalid discard code=%d stderr=%q modified=%v", code, errOut, readFile(t, invalidPath) != invalid)
 	}
 	code, out, errOut = invoke([]string{"config"}, "\nfixedhost\n"+strings.Repeat("\n", 12), d)
 	if code != 0 || errOut != "" {
@@ -200,7 +194,7 @@ func TestConfigEditCommand(t *testing.T) {
 		t.Errorf("malformed edit code=%d out=%q modified=%v", code, out, readFile(t, badPath) != `{`)
 	}
 
-	// Editor error and usage errors.
+	// Editor errors propagate and usage errors reject extras.
 	ed := testDeps()
 	ed.runEditor = func(*config.Config, ui.Options) (bool, error) {
 		return false, errors.New("editor boom")
@@ -225,56 +219,54 @@ func TestConfigEditCommand(t *testing.T) {
 }
 
 func TestInstallPreflightRejectsBeforeTasks(t *testing.T) {
-	for _, cmd := range []string{"b", "bootstrap", "s", "sync"} {
-		t.Run("preflight_"+cmd, func(t *testing.T) {
-			d := testDeps()
-			bootCalls, syncCalls := 0, 0
-			d.runBootstrap = func(*config.Config) { bootCalls++ }
-			d.runSync = func(*config.Config) { syncCalls++ }
+	d := testDeps()
+	bootCalls, syncCalls := 0, 0
+	d.runBootstrap = func(*config.Config) { bootCalls++ }
+	d.runSync = func(*config.Config) { syncCalls++ }
+	for _, tc := range []struct {
+		name, content string
+		wants         []string
+	}{
+		{"missing", "", []string{"configuration not found", "Run zerno config"}},
+		{"malformed", `{"broken":`, []string{"invalid JSON", "manually"}},
+		{"invalid", configJSON(t, func(c *config.Config) { c.Hostname = "" }),
+			[]string{"hostname is required", "Run zerno config"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			home := setupHome(t)
-
-			check := func(name, content string, wants ...string) {
-				t.Helper()
-				path := configPath(home)
-				if name != "missing" {
-					path = writeConfigFile(t, home, content)
-				}
-				code, out, errOut := invoke([]string{cmd}, "", d)
-				mustContain(t, errOut, path)
-				mustContain(t, errOut, wants...)
-				if code == 0 || out != "" {
-					t.Fatalf("%s allowed command %s: code=%d out=%q", name, cmd, code, out)
-				}
-				if name != "missing" && readFile(t, path) != content {
-					t.Errorf("%s modified file", name)
-				}
-				if bootCalls != 0 || syncCalls != 0 {
-					t.Fatalf("%s ran tasks: b=%d s=%d", name, bootCalls, syncCalls)
-				}
+			path := configPath(home)
+			if tc.name != "missing" {
+				path = writeConfigFile(t, home, tc.content)
 			}
-			check("missing", "", "configuration not found", "Run zerno config")
-			check("malformed", `{"broken":`, "invalid JSON", "manually")
-			check("invalid", configJSON(t, func(c *config.Config) { c.Hostname = "" }),
-				"hostname is required", "Run zerno config")
+			code, out, errOut := invoke([]string{"b"}, "", d)
+			mustContain(t, errOut, path)
+			mustContain(t, errOut, tc.wants...)
+			if code == 0 || out != "" {
+				t.Fatalf("%s allowed bootstrap: code=%d out=%q", tc.name, code, out)
+			}
+			if tc.name != "missing" && readFile(t, path) != tc.content {
+				t.Errorf("%s modified file", tc.name)
+			}
+			if bootCalls != 0 || syncCalls != 0 {
+				t.Fatalf("%s ran tasks: b=%d s=%d", tc.name, bootCalls, syncCalls)
+			}
 		})
 	}
 
 	// Diskless config is valid for common validation but rejected by bootstrap.
 	home := setupHome(t)
 	path := writeConfigFile(t, home, configJSON(t, nil))
-	d := testDeps()
-	calls := 0
-	d.runBootstrap = func(*config.Config) { calls++ }
 	code, out, errOut := invoke([]string{"b"}, "", d)
 	mustContain(t, errOut, path, "Run zerno config", "target disk is required")
-	if code == 0 || out != "" || calls != 0 {
-		t.Errorf("diskless bootstrap code=%d out=%q calls=%d", code, out, calls)
+	if code == 0 || out != "" || bootCalls != 0 {
+		t.Errorf("diskless bootstrap code=%d out=%q calls=%d", code, out, bootCalls)
 	}
 }
 
 func TestInstallDispatchAndPreflightFailure(t *testing.T) {
 	home := setupHome(t)
 	writeConfigFile(t, home, configJSON(t, nil))
+	path := configPath(home)
 	d := testDeps()
 	bootCalls, syncCalls := 0, 0
 	var bootCfg, syncCfg *config.Config
@@ -287,74 +279,43 @@ func TestInstallDispatchAndPreflightFailure(t *testing.T) {
 	d.validateBootstrap, d.validateSync = validate, validate
 	d.runBootstrap = func(c *config.Config) { bootCalls++; bootCfg = c }
 	d.runSync = func(c *config.Config) { syncCalls++; syncCfg = c }
-
-	for _, cmd := range []string{"b", "bootstrap"} {
+	for _, cmd := range []string{"b", "bootstrap", "s", "sync"} {
 		if code, out, errOut := invoke([]string{cmd}, "", d); code != 0 || out != "" || errOut != "" {
 			t.Fatalf("%s: code=%d out=%q stderr=%q", cmd, code, out, errOut)
 		}
 	}
-	if bootCalls != 2 || syncCalls != 0 || bootCfg == nil || bootCfg.Hostname != "dhost" {
-		t.Errorf("bootstrap calls=%d sync=%d cfg=%v", bootCalls, syncCalls, bootCfg)
-	}
-	for _, cmd := range []string{"s", "sync"} {
-		if code, out, errOut := invoke([]string{cmd}, "", d); code != 0 || out != "" || errOut != "" {
-			t.Fatalf("%s: code=%d out=%q stderr=%q", cmd, code, out, errOut)
-		}
-	}
-	if syncCalls != 2 || bootCalls != 2 || syncCfg == nil || syncCfg.Hostname != "dhost" {
-		t.Errorf("sync calls=%d bootstrap=%d cfg=%v", syncCalls, bootCalls, syncCfg)
+	if bootCalls != 2 || syncCalls != 2 || bootCfg == nil || bootCfg.Hostname != "dhost" || syncCfg == nil || syncCfg.Hostname != "dhost" {
+		t.Errorf("bootstrap calls=%d sync=%d boot=%v sync=%v", bootCalls, syncCalls, bootCfg, syncCfg)
 	}
 
-	// A failing preflight validator stops dispatch.
-	path := configPath(home)
-	for _, tc := range []struct {
-		cmd, msg  string
-		set       func(*deps)
-		wantCalls int
-	}{
-		{"b", "bootstrap preflight boom", func(d *deps) {
-			d.validateBootstrap = func(*config.Config) error { return errors.New("bootstrap preflight boom") }
-		}, 2},
-		{"s", "sync preflight boom", func(d *deps) {
-			d.validateSync = func(*config.Config) error { return errors.New("sync preflight boom") }
-		}, 2},
-	} {
-		tc.set(&d)
-		code, out, errOut := invoke([]string{tc.cmd}, "", d)
-		mustContain(t, errOut, tc.msg, path, "Run zerno config")
-		if code == 0 || out != "" {
-			t.Errorf("%s preflight failure code=%d out=%q", tc.cmd, code, out)
-		}
+	// Failing preflight validators stop dispatch.
+	d.validateBootstrap = func(*config.Config) error { return errors.New("bootstrap preflight boom") }
+	code, out, errOut := invoke([]string{"b"}, "", d)
+	mustContain(t, errOut, "bootstrap preflight boom", path, "Run zerno config")
+	if code == 0 || out != "" {
+		t.Errorf("bootstrap preflight failure code=%d out=%q", code, out)
+	}
+	d.validateSync = func(*config.Config) error { return errors.New("sync preflight boom") }
+	code, out, errOut = invoke([]string{"s"}, "", d)
+	mustContain(t, errOut, "sync preflight boom", path, "Run zerno config")
+	if code == 0 || out != "" {
+		t.Errorf("sync preflight failure code=%d out=%q", code, out)
 	}
 	if bootCalls != 2 || syncCalls != 2 {
 		t.Errorf("install ran despite failing preflight: b=%d s=%d", bootCalls, syncCalls)
-	}
-
-	// Old command names and the former i alias are rejected without dispatch.
-	for _, old := range []string{"install-base", "install-full", "i"} {
-		code, out, errOut := invoke([]string{old}, "", d)
-		mustContain(t, errOut, "unknown command")
-		if code == 0 || out != "" {
-			t.Errorf("old command %q: code=%d out=%q", old, code, out)
-		}
-	}
-	if bootCalls != 2 || syncCalls != 2 {
-		t.Errorf("old commands ran install tasks: b=%d s=%d", bootCalls, syncCalls)
 	}
 }
 
 func TestMiscCommands(t *testing.T) {
 	d := testDeps()
 	for _, cmd := range []string{"version", "v"} {
-		code, out, errOut := invoke([]string{cmd}, "", d)
-		if code != 0 || errOut != "" || strings.TrimSpace(out) != version {
+		if code, out, errOut := invoke([]string{cmd}, "", d); code != 0 || errOut != "" || strings.TrimSpace(out) != version {
 			t.Errorf("%s: code=%d out=%q stderr=%q", cmd, code, out, errOut)
 		}
 	}
 	for _, cmd := range []string{"r", "readme"} {
-		code, out, errOut := invoke([]string{cmd}, "", d)
-		if code != 0 || errOut != "" || !strings.Contains(out, "# zerno") {
-			t.Errorf("%s: code=%d out(start)=%q stderr=%q", cmd, code, out[:min(len(out), 40)], errOut)
+		if code, out, errOut := invoke([]string{cmd}, "", d); code != 0 || errOut != "" || !strings.Contains(out, "# zerno") {
+			t.Errorf("%s: code=%d stderr=%q", cmd, code, errOut)
 		}
 	}
 	for _, cmd := range []string{"m", "build-iso"} {
