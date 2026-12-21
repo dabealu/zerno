@@ -172,11 +172,15 @@ func FormatDevice(devPath, isoPath string) error {
 		return err
 	}
 
+	// 2 GiB ISO partition: current Arch ISOs are ~1.2 GiB. Keep in sync with
+	// the storage partition start below.
+	const isoPartEnd = "2048MiB"
+
 	fmt.Println("creating partitions")
 	if err := parted("mklabel", "gpt"); err != nil {
 		return err
 	}
-	if err := parted("mkpart", "Arch_ISO", "fat32", "1MiB", "1024MiB"); err != nil {
+	if err := parted("mkpart", "Arch_ISO", "fat32", "1MiB", isoPartEnd); err != nil {
 		return err
 	}
 	if _, err := steps.RunCmd("mkfs.fat", "-F", "32", devPath+"1"); err != nil {
@@ -214,7 +218,7 @@ func FormatDevice(devPath, isoPath string) error {
 		}
 	}
 
-	if err := parted("mkpart", "FlashDrive", "ext4", "1024MiB", "100%"); err != nil {
+	if err := parted("mkpart", "FlashDrive", "ext4", isoPartEnd, "100%"); err != nil {
 		return err
 	}
 	if _, err := steps.RunCmd("mkfs.ext4", devPath+"2"); err != nil {
