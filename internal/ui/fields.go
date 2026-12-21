@@ -234,19 +234,19 @@ func promptWiFi(p *prompter, cfg *config.Config) error {
 
 func promptDNS(p *prompter, cfg *config.Config) error {
 	for {
-		input, err := p.ask(p.promptLabel("DNS servers", "recommended", "r=recommended, c=current, d=DHCP, or comma-separated IPs"))
+		input, err := p.ask(p.promptLabel("DNS servers", "current", "r=recommended, c=current, d=DHCP, or comma-separated IPs"))
 		if err != nil {
 			return err
 		}
 		switch strings.ToLower(input) {
-		case "", "r", "recommended":
-			cfg.DnsServers = slices.Clone(config.DNSServersRecommended)
-			return nil
-		case "c", "current":
+		case "", "c", "current":
 			if err := config.ValidateDNSServers(cfg.DnsServers); err != nil {
 				p.printError(err)
 				continue
 			}
+			return nil
+		case "r", "recommended":
+			cfg.DnsServers = slices.Clone(config.DNSServersRecommended)
 			return nil
 		case "d", "dhcp":
 			cfg.DnsServers = []string{}

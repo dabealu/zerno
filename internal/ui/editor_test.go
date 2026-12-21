@@ -415,17 +415,17 @@ func TestSmallPromptChoices(t *testing.T) {
 	if config.DNSServersRecommended[0] == "changed" {
 		t.Error("promptDNS aliased DNSServersRecommended")
 	}
-	mustContain(t, out, "[recommended]", "r=recommended", "c=current", "d=DHCP")
+	mustContain(t, out, "[current]", "r=recommended", "c=current", "d=DHCP")
 
-	// Enter selects the bracketed recommended list.
+	// Enter keeps the current list, including a custom one.
 	cfg = validDraft()
 	cfg.DnsServers = []string{"9.9.9.9"}
 	prompt(t, "\n", testDetection(), nil, promptDNS, cfg)
-	if !slices.Equal(cfg.DnsServers, config.DNSServersRecommended) {
+	if !slices.Equal(cfg.DnsServers, []string{"9.9.9.9"}) {
 		t.Errorf("enter DNS = %v", cfg.DnsServers)
 	}
 
-	// current keeps the configured list regardless of what it holds.
+	// current explicitly keeps the configured list.
 	cfg = validDraft()
 	cfg.DnsServers = []string{"9.9.9.9"}
 	prompt(t, "c\n", testDetection(), nil, promptDNS, cfg)
