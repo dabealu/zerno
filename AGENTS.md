@@ -44,7 +44,8 @@ run preflight checks, then execute tasks.
 - `DnsServers`: a nonempty list pins global DNS; empty `[]` means no pinning
   (per-link DHCP DNS wins). `config.NewDraft()` writes the recommended list;
   `LoadForEdit()` does not default missing values.
-- `SwapSizePercent` is an `int`; `0` disables swap and hibernation.
+- `SwapSizePercent` is an `int`; `0` disables swap. `sync` creates `/swapfile`
+  once and never resizes or removes it.
 
 ## Safety and Preflight
 
@@ -61,8 +62,9 @@ run preflight checks, then execute tasks.
 
 - `PacmanPackages()` uses `pacman -S --needed --noconfirm`; never add `-Sy` or
   `-u` (partial upgrades are unsupported). `sync` starts with
-  `pacman -Syu --noconfirm`. The live-ISO keyring refresh is the deliberate
-  exception: `bootstrap` may run `pacman -Sy archlinux-keyring`.
+  `pacman -Syu --noconfirm`; Steam also runs it when enabling multilib for the
+  first time. The live-ISO keyring refresh is the deliberate exception:
+  `bootstrap` may run `pacman -Sy archlinux-keyring`.
 - `RunCmd`/`RunCmdIn` mask values passed via `--passphrase` (including
   `--passphrase=...`) in command logs, returned failure output, and errors.
   Actual exec arguments are never modified.
@@ -90,9 +92,8 @@ run preflight checks, then execute tasks.
 - ESP layout: `/efi/EFI/systemd/` for the boot manager and
   `/efi/EFI/Linux/arch-linux*.efi` for UKIs. `/boot` holds kernel build inputs,
   not bootloader files.
-- `bootstrap` writes `/etc/kernel/cmdline`; `sync` hibernation only rebuilds
-  the UKI. UKIs are always generated through mkinitcpio - never raw `ukify`,
-  which bypasses signing hooks.
+- `bootstrap` writes `/etc/kernel/cmdline`. UKIs are always generated through
+  mkinitcpio - never raw `ukify`, which bypasses signing hooks.
 - mkinitcpio hooks:
   `HOOKS=(base systemd autodetect microcode modconf kms keyboard sd-vconsole block sd-encrypt filesystems fsck)`
   Keep this in sync with upstream's systemd + encrypted-root example.

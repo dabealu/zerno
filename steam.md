@@ -13,16 +13,19 @@ Then run `sudo zerno sync` (or set `Steam` to true with `zerno config` and save)
 GPU vendor is auto-detected from sysfs (AMD `0x1002`, Intel `0x8086`; discrete
 AMD preferred over Intel iGPU). NVIDIA is not supported yet — see [NVIDIA](#nvidia-manual-setup) below.
 
-This enables multilib and installs Steam, gamescope and the matching Vulkan driver:
+This enables multilib and installs Steam, gamescope, MangoHud and the matching Vulkan driver:
 
 | GPU | Packages |
 |-----|----------|
 | Intel | `vulkan-intel lib32-vulkan-intel` |
 | AMD | `vulkan-radeon lib32-vulkan-radeon` |
 
-All modes also install: `ttf-liberation vulkan-icd-loader vulkan-tools lib32-mesa lib32-systemd steam gamescope`
+All modes also install: `ttf-liberation vulkan-tools lib32-mesa lib32-libpulse mangohud steam gamescope ntsync-autoload`
 
 > The `lib32-*` Vulkan driver must match your GPU vendor. If pacman prompts for a 32-bit Vulkan driver, do NOT pick `lib32-nvidia-utils` on Intel/AMD.
+
+> Multilib is still required even though Steam is now 64-bit: the Steam runtime,
+> many games, and 32-bit drivers depend on it (Arch issue #34).
 
 ### System tweaks
 
@@ -31,6 +34,15 @@ Some Proton games need increased `vm.max_map_count`:
 sudo sysctl -w vm.max_map_count=2147483642
 ```
 Make it permanent: `sudo tee /etc/sysctl.d/80-game-compat.conf <<< "vm.max_map_count=2147483642"`
+
+### NTSync
+
+`ntsync-autoload` is installed with Steam and loads the kernel NTSync module at
+boot for Windows synchronization primitives in Wine/Proton. After a reboot,
+verify the device exists:
+```sh
+ls -l /dev/ntsync
+```
 
 ## Proton
 
@@ -45,10 +57,22 @@ Proton includes DXVK (DirectX 9/10/11 → Vulkan) and VKD3D-Proton (DirectX 12 �
 
 ## Optimizations
 
-`gamescope` is installed automatically when Steam is enabled.
-`gamemode` + `mangohud` (optional, not installed): gamemode switches CPU/GPU
-to performance mode on demand, mangohud overlays fps/CPU/GPU stats — consider
-adding `gamemode lib32-gamemode mangohud lib32-mangohud` if needed.
+`gamescope` and `mangohud` are installed automatically when Steam is enabled.
+`lib32-mangohud` is optional for overlays in 32-bit games:
+`sudo pacman -S lib32-mangohud`.
+
+### GameMode (optional)
+
+GameMode is not installed automatically. It switches CPU/GPU to performance
+mode on demand:
+```sh
+sudo pacman -S gamemode lib32-gamemode
+sudo usermod -aG gamemode "$USER"   # log out and back in
+gamemoded -t
+```
+Launch games with `gamemoderun %command%` in Steam launch options. Results are
+mixed: some games benefit, while others see no change or worse performance, so
+test with and without it.
 
 Example Steam launch options:
 ```sh
@@ -56,6 +80,9 @@ gamemoderun gamescope -w 1280 -h 720 -W 1920 -H 1080 -F fsr -- %command%
 # gamescope + mangohud with early FPS limiter and disabled vsync (1 to disable)
 MANGOHUD_CONFIG="fps_limit=45,fps_limit_method=early,vsync=1" mangohud gamescope -f -w 1920 -h 1080 -W 2560 -H 1440 -- %command%
 ```
+
+> Warning: in testing, `gamescope --mangoapp` with `-r` did not reliably limit
+> FPS. Use MangoHud's `fps_limit` instead (see the tested example above).
 
 - `gamemoderun` — sets CPU governor to performance, raises GPU power state, bumps IO/nice priority
 - `gamescope` — sandboxed compositor, decouples game rendering from your desktop compositor
@@ -87,6 +114,15 @@ Switch between TTYs with `Ctrl+Alt+F<N>` or programmatically with:
 ```sh
 sudo chvt 3   # same as Ctrl+Alt+F3
 ```
+
+## VRR
+
+Variable refresh rate (FreeSync/adaptive sync) is disabled by default in Sway.
+Enable it per output in the Sway config:
+```
+output <output> adaptive_sync on
+```
+Or test at runtime with `swaymsg output <output> adaptive_sync on`.
 
 ## NVIDIA (manual setup)
 
