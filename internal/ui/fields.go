@@ -34,7 +34,7 @@ func systemDetection() detection {
 
 func promptUsername(p *prompter, cfg *config.Config) error {
 	username, err := p.askValidated("Username", "", cfg.Username, config.ValidateUsername)
-	if err != nil || username == cfg.Username {
+	if err != nil {
 		return err
 	}
 	cfg.Username = username
@@ -245,7 +245,7 @@ func displayDNS(servers []string) string {
 func promptDNS(p *prompter, cfg *config.Config) error {
 	current := displayDNS(cfg.DnsServers)
 	for {
-		input, err := p.ask(p.promptLabel("DNS servers", current, "d=default, h=DHCP, or IP list"))
+		input, err := p.ask(p.promptLabel("DNS servers", current, "d=default, h=DHCP, or comma-separated IPs"))
 		if err != nil {
 			return err
 		}

@@ -178,12 +178,15 @@ func TestPartitionPrefixAndWireless(t *testing.T) {
 }
 
 func TestParseDNSServers(t *testing.T) {
-	got, err := ParseDNSServers("1.1.1.1, 8.8.8.8;2606:4700:4700::1111")
+	got, err := ParseDNSServers("1.1.1.1, 8.8.8.8,2606:4700:4700::1111")
 	if err != nil {
 		t.Fatalf("ParseDNSServers error = %v", err)
 	}
 	eqSlice(t, "ParseDNSServers", got, []string{"1.1.1.1", "8.8.8.8", "2606:4700:4700::1111"})
-	for _, input := range []string{"", " ", "not-an-ip", "1.1.1.1, bad", "fe80::1%eth0"} {
+	for _, input := range []string{
+		"", " ", "not-an-ip", "1.1.1.1, bad", "fe80::1%eth0",
+		"1.1.1.1 8.8.8.8", "1.1.1.1;8.8.8.8", "1.1.1.1,", "1.1.1.1,,8.8.8.8",
+	} {
 		if _, err := ParseDNSServers(input); err == nil {
 			t.Errorf("ParseDNSServers(%q) should fail", input)
 		}
@@ -224,6 +227,7 @@ func TestValidate(t *testing.T) {
 		{"swap negative", func(c *Config) { c.SwapSizePercent = -1 }, "invalid swap size"},
 		{"swap too large", func(c *Config) { c.SwapSizePercent = 101 }, "invalid swap size"},
 		{"dns invalid", func(c *Config) { c.DnsServers = []string{"1.1.1.1", "nope"} }, "invalid DNS server"},
+		{"dns whitespace", func(c *Config) { c.DnsServers = []string{" 1.1.1.1 "} }, "invalid DNS server"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

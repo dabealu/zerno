@@ -149,7 +149,7 @@ func ValidateSwapPercent(v int) error {
 
 // ValidateDNSIP checks one DNS server address.
 func ValidateDNSIP(v string) error {
-	addr, err := netip.ParseAddr(strings.TrimSpace(v))
+	addr, err := netip.ParseAddr(v)
 	if err != nil || addr.Zone() != "" {
 		return fmt.Errorf("invalid DNS server %q", v)
 	}
@@ -173,17 +173,16 @@ func ValidateWiFiSSID(v string) error {
 	return nil
 }
 
-// ParseDNSServers parses a comma/space separated IP list entered in the
-// editor.
+// ParseDNSServers parses a comma-separated IP list entered in the editor.
+// Whitespace around commas is trimmed; any other separator is rejected.
 func ParseDNSServers(input string) ([]string, error) {
-	fields := strings.FieldsFunc(input, func(r rune) bool {
-		return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n'
-	})
-	if len(fields) == 0 {
+	if strings.TrimSpace(input) == "" {
 		return nil, errors.New("enter at least one DNS server address")
 	}
-	servers := make([]string, 0, len(fields))
-	for _, field := range fields {
+	parts := strings.Split(input, ",")
+	servers := make([]string, 0, len(parts))
+	for _, part := range parts {
+		field := strings.TrimSpace(part)
 		if err := ValidateDNSIP(field); err != nil {
 			return nil, err
 		}

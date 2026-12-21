@@ -333,16 +333,34 @@ func TestPromptConfirmAndBool(t *testing.T) {
 
 func TestPromptUsername(t *testing.T) {
 	det := testDetection()
-	det.lookupUserIDs = func(name string) (int, int, bool) { return 1500, 1501, name == "alice" }
+	det.lookupUserIDs = func(name string) (int, int, bool) {
+		switch name {
+		case "alice":
+			return 1500, 1501, true
+		case "user":
+			return 1001, 1002, true
+		}
+		return 0, 0, false
+	}
 	cfg := validDraft()
 	mustContain(t, prompt(t, "bad name\nalice\n", det, nil, promptUsername, cfg), "invalid username")
 	if cfg.Username != "alice" || cfg.UserID != 1500 || cfg.UserGID != 1501 {
 		t.Errorf("alice cfg=%q ids=%d:%d", cfg.Username, cfg.UserID, cfg.UserGID)
 	}
+
+	// Pressing Enter refreshes IDs for an existing account with stale config.
 	cfg = validDraft()
 	prompt(t, "\n", det, nil, promptUsername, cfg)
-	if cfg.Username != "user" || cfg.UserID != 1000 || cfg.UserGID != 1000 {
-		t.Errorf("keep cfg=%q ids=%d:%d", cfg.Username, cfg.UserID, cfg.UserGID)
+	if cfg.Username != "user" || cfg.UserID != 1001 || cfg.UserGID != 1002 {
+		t.Errorf("refresh cfg=%q ids=%d:%d", cfg.Username, cfg.UserID, cfg.UserGID)
+	}
+
+	// Unknown accounts keep configured IDs for bootstrap to create.
+	cfg = validDraft()
+	cfg.Username, cfg.UserID, cfg.UserGID = "ghost", 1234, 5678
+	prompt(t, "\n", det, nil, promptUsername, cfg)
+	if cfg.Username != "ghost" || cfg.UserID != 1234 || cfg.UserGID != 5678 {
+		t.Errorf("unknown cfg=%q ids=%d:%d", cfg.Username, cfg.UserID, cfg.UserGID)
 	}
 }
 
