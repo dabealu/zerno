@@ -14,7 +14,21 @@ import (
 	"zerno/internal/task"
 )
 
-func Base(cfg *config.Config) {
+const (
+	warningYellow = "\033[33m"
+	ansiReset     = "\033[0m"
+)
+
+func Bootstrap(cfg *config.Config) {
+	bootstrap(cfg, steps.AskConfirmation)
+}
+
+func bootstrap(cfg *config.Config, confirm func(string) bool) {
+	warning := fmt.Sprintf("%sWARNING: bootstrap erases all data on /dev/%s. Continue?%s", warningYellow, cfg.BlockDevice, ansiReset)
+	if !confirm(warning) {
+		fmt.Println("aborted")
+		return
+	}
 	if err := task.RunTaskList([]task.Task{
 		task.RequireUser("root"),
 		requireUEFI(),
@@ -33,11 +47,11 @@ func Base(cfg *config.Config) {
 		bootloader(),
 		secureBootSign(),
 		migrateToChroot(),
-		task.Info("reboot and continue installation as root"),
+		task.Info("reboot, log in as the configured user, and run `sudo zerno sync`"),
 	}, cfg); err != nil {
 		// Clean-up mounted block devices
 		steps.RunCmd("umount", "-R", "/mnt")
-		log.Fatalf("base installation failed: %v", err)
+		log.Fatalf("bootstrap failed: %v", err)
 	}
 }
 

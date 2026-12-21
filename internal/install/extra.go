@@ -19,7 +19,7 @@ import (
 // reload-safe: networkd is not restarted (that would drop the live link), the
 // new .network files are picked up via `networkctl reload` instead, and
 // libvirtd uses `start` (a no-op when already running) so re-runs of
-// install-full/sync are idempotent.
+// sync is idempotent.
 func qemu() task.Task {
 	return task.Task{
 		Name: "install_qemu_kvm",
@@ -109,7 +109,7 @@ func CreateISO() error {
 
 	uid := 1000
 	gid := 1000
-	if cfg, err := config.Load(); err == nil {
+	if cfg, _, exists, err := config.LoadForEdit(); err == nil && exists {
 		if cfg.UserID != 0 {
 			uid = cfg.UserID
 		}

@@ -26,7 +26,7 @@ max_duration_secs = 120
 pause_media = true
 
 [whisper]
-# Model selected during install; install-full re-runs keep it in sync.
+# Model selected in `zerno config`; `zerno sync` re-runs keep it in sync.
 # Multilingual only (tiny/base/small/medium) so en+ru are both supported.
 model = "{{.VoiceToText}}"
 

@@ -26,7 +26,7 @@ func TestRootPartitionPath(t *testing.T) {
 	}
 }
 
-func TestBaseKernelCmdline(t *testing.T) {
+func TestBootstrapKernelCmdline(t *testing.T) {
 	got := baseKernelCmdline("abc-123")
 	want := "loglevel=6 root=UUID=abc-123\n"
 	if got != want {
@@ -50,5 +50,19 @@ func TestBootloaderAssets(t *testing.T) {
 	}
 	if !strings.Contains(ltsPreset, `default_uki="/efi/EFI/Linux/arch-linux-lts.efi"`) {
 		t.Error("linux-lts.preset must build the UKI at /efi/EFI/Linux/arch-linux-lts.efi")
+	}
+}
+
+func TestBootstrapConfirmationDeniedRunsNothing(t *testing.T) {
+	var prompt string
+	confirm := func(msg string) bool {
+		prompt = msg
+		return false
+	}
+	bootstrap(&config.Config{BlockDevice: "nvme0n1"}, confirm)
+	for _, want := range []string{"WARNING: bootstrap erases all data on /dev/nvme0n1", "Continue?"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("confirmation prompt missing %q: %q", want, prompt)
+		}
 	}
 }

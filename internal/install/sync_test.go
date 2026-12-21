@@ -139,3 +139,22 @@ func TestSwayExecutablesAreRestoredScripts(t *testing.T) {
 		}
 	}
 }
+
+func TestSafeGovernor(t *testing.T) {
+	for _, tc := range []struct {
+		name, configured string
+		options          []string
+		want             string
+	}{
+		{"offered", "performance", []string{"powersave", "performance"}, "performance"},
+		{"falls back to powersave", "schedutil", []string{"performance", "powersave"}, "powersave"},
+		{"falls back to first option", "schedutil", []string{"ondemand", "conservative"}, "ondemand"},
+		{"no live options", "schedutil", nil, "powersave"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := safeGovernor(tc.configured, tc.options); got != tc.want {
+				t.Errorf("safeGovernor(%q, %v) = %q, want %q", tc.configured, tc.options, got, tc.want)
+			}
+		})
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,7 +15,7 @@ import (
 	"zerno/internal/task"
 )
 
-func Full(cfg *config.Config) {
+func Sync(cfg *config.Config) {
 	if err := task.RunTaskList([]task.Task{
 		task.RequireUser("root"),
 		network(),
@@ -49,9 +50,9 @@ func Full(cfg *config.Config) {
 		qemu(),
 		steam(),
 		migrateUserConfig(),
-		task.Info("installation complete"),
+		task.Info("sync complete"),
 	}, cfg); err != nil {
-		log.Fatalf("full installation failed: %v", err)
+		log.Fatalf("sync failed: %v", err)
 	}
 }
 
@@ -217,7 +218,7 @@ func wifiSetup() task.Task {
 				return err
 			}
 			// start, never restart: an already-running daemon is left alone so
-			// a working connection survives a re-run of install-full
+			// a working connection survives a re-run of sync
 			if _, err := steps.RunCmd("systemctl", "start", "iwd"); err != nil {
 				return err
 			}
@@ -430,15 +431,8 @@ func swap() task.Task {
 				return err
 			}
 
-			// nil = never set (legacy parameters.json): fall back to the
-			// recommended default rather than the meaningless zero value.
-			pct := config.DefaultSwapPercent(memTotalKB)
-			if cfg.SwapSizePercent != nil {
-				pct = *cfg.SwapSizePercent
-			}
-			if pct < 0 || pct > 100 {
-				return fmt.Errorf("invalid swap size %d%%: must be between 0 and 100", pct)
-			}
+			// 0 explicitly disables swap (and hibernation).
+			pct := cfg.SwapSizePercent
 			if pct == 0 {
 				fmt.Println("swap disabled (0% of RAM), skipping")
 				return nil
@@ -497,7 +491,7 @@ func secureBoot() task.Task {
 				"/efi/EFI/Linux/arch-linux-lts.efi",
 			} {
 				if _, err := steps.RunCmd("sbctl", "sign", "-s", path); err != nil {
-					return fmt.Errorf("sign %s: %w\nfix hints: run `sbctl status`, inspect README 'Secure Boot' section; broken keys can be recreated via `sbctl create-keys` followed by re-running `zerno install-full`", path, err)
+					return fmt.Errorf("sign %s: %w\nfix hints: run `sbctl status`, inspect README 'Secure Boot' section; broken keys can be recreated via `sbctl create-keys` followed by re-running `zerno sync`", path, err)
 				}
 			}
 
@@ -510,6 +504,22 @@ see README -> Secure Boot for details and troubleshooting`)
 			return nil
 		},
 	}
+}
+
+// safeGovernor returns configured when the kernel offers it, otherwise
+// "powersave" if offered, else the first live option. This keeps an edited
+// config from writing a governor the machine cannot apply.
+func safeGovernor(configured string, options []string) string {
+	if slices.Contains(options, configured) {
+		return configured
+	}
+	if slices.Contains(options, "powersave") {
+		return "powersave"
+	}
+	if len(options) > 0 {
+		return options[0]
+	}
+	return "powersave"
 }
 
 func cpuGovernor() task.Task {
@@ -525,14 +535,16 @@ func cpuGovernor() task.Task {
 				return err
 			}
 
-			// Governor comes from parameters.json (prompted at install time,
+			// Governor comes from parameters.json (configured via zerno config,
 			// default powersave). cpupower.service reads /etc/default/cpupower-service.conf
 			// with UPPERCASE vars; the legacy lowercase /etc/default/cpupower is
 			// ignored by the unit, which would silently leave intel_pstate on
 			// 'powersave'. Put the setting in the file the unit actually reads.
 			gov := cfg.CpuGovernor
-			if gov == "" {
-				gov = "powersave"
+			options := config.GovernorOptions()
+			if safe := safeGovernor(gov, options); safe != gov {
+				fmt.Printf("cpu governor %q is not offered (options: %s); using %q\n", gov, strings.Join(options, ", "), safe)
+				gov = safe
 			}
 			govLine := "GOVERNOR='" + gov + "'"
 			cpupowerConf := "/etc/default/cpupower-service.conf"

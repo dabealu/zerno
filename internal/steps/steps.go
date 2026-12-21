@@ -141,17 +141,23 @@ func ReadFile(path string) (string, error) {
 	return string(data), err
 }
 
-// errorLogFile collects full output of failed commands so the returned error
-// can stay short while details remain available for debugging.
-const errorLogFile = "/tmp/zerno-install.log"
-
-// runFailure appends the failing command and its full output to the log file
-// and returns a compact error carrying the last output lines.
-func runFailure(label, out string, cause error) error {
-	if f, ferr := os.OpenFile(errorLogFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644); ferr == nil {
-		fmt.Fprintf(f, "\n=== %s ===\n$ %s\n%s\n", time.Now().Format("2006-01-02 15:04:05"), label, out)
-		f.Close()
+// writeFailureLog writes one failed command's output to a private temp file.
+// The log is diagnostic only and intentionally ephemeral; a unique path avoids
+// stale files and symlink/ownership games in shared temp directories.
+func writeFailureLog(label, out string) string {
+	f, err := os.CreateTemp("", "zerno-install-*.log")
+	if err != nil {
+		return ""
 	}
+	defer f.Close()
+	fmt.Fprintf(f, "=== %s ===\n$ %s\n%s\n", time.Now().Format("2006-01-02 15:04:05"), label, out)
+	return f.Name()
+}
+
+// runFailure writes the failing command and its full output to a temp log and
+// returns a compact error carrying the last output lines and that path.
+func runFailure(label, out string, cause error) error {
+	logPath := writeFailureLog(label, out)
 
 	// single-line tail of the last few raw output lines - usually identifies
 	// the failure without opening the log; %q keeps it one clean line
@@ -161,33 +167,82 @@ func runFailure(label, out string, cause error) error {
 		lines = lines[len(lines)-maxTailLines:]
 	}
 	if len(lines) == 1 && lines[0] == "" {
-		return fmt.Errorf("%s failed: %w", label, cause)
+		if logPath == "" {
+			return fmt.Errorf("%s failed: %w", label, cause)
+		}
+		return fmt.Errorf("%s failed: %w (full output: %s)", label, cause, logPath)
+	}
+	if logPath == "" {
+		return fmt.Errorf("%s failed: %w; last output: %q",
+			label, cause, strings.Join(lines, " | "))
 	}
 	return fmt.Errorf("%s failed: %w; last output: %q (full output: %s)",
-		label, cause, strings.Join(lines, " | "), errorLogFile)
+		label, cause, strings.Join(lines, " | "), logPath)
 }
 
-func RunCmd(name string, args ...string) (string, error) {
-	label := strings.Join(append([]string{name}, args...), " ")
-	log.Printf("cmd: %s", label)
-	out, err := exec.Command(name, args...).CombinedOutput()
-	if err != nil {
-		return string(out), runFailure(label, string(out), err)
+// commandLabel formats a command for logs/errors while masking values passed
+// via --passphrase. The returned secrets are the unmodified values, used to
+// scrub command output as well. Actual exec arguments are never modified.
+func commandLabel(name string, args ...string) (label string, secrets []string) {
+	tokens := make([]string, 0, len(args)+1)
+	tokens = append(tokens, name)
+	tokens = append(tokens, args...)
+
+	display := make([]string, 0, len(tokens))
+	for i := 0; i < len(tokens); i++ {
+		token := tokens[i]
+		switch {
+		case token == "--passphrase" && i+1 < len(tokens):
+			display = append(display, token, "********")
+			i++
+			if tokens[i] != "" {
+				secrets = append(secrets, tokens[i])
+			}
+		case strings.HasPrefix(token, "--passphrase="):
+			value := strings.TrimPrefix(token, "--passphrase=")
+			display = append(display, "--passphrase=********")
+			if value != "" {
+				secrets = append(secrets, value)
+			}
+		default:
+			display = append(display, token)
+		}
 	}
-	return string(out), nil
+	return strings.Join(display, " "), secrets
 }
 
-// RunCmdIn runs a command with working directory dir (same semantics as RunCmd).
-func RunCmdIn(dir, name string, args ...string) (string, error) {
-	label := fmt.Sprintf("(in %s) %s", dir, strings.Join(append([]string{name}, args...), " "))
+func redactSecrets(s string, secrets []string) string {
+	for _, secret := range secrets {
+		if secret != "" {
+			s = strings.ReplaceAll(s, secret, "********")
+		}
+	}
+	return s
+}
+
+func runCmd(dir, name string, args ...string) (string, error) {
+	label, secrets := commandLabel(name, args...)
+	if dir != "" {
+		label = fmt.Sprintf("(in %s) %s", dir, label)
+	}
 	log.Printf("cmd: %s", label)
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return string(out), runFailure(label, string(out), err)
+		safeOut := redactSecrets(string(out), secrets)
+		return safeOut, runFailure(label, safeOut, err)
 	}
 	return string(out), nil
+}
+
+func RunCmd(name string, args ...string) (string, error) {
+	return runCmd("", name, args...)
+}
+
+// RunCmdIn runs a command with working directory dir (same semantics as RunCmd).
+func RunCmdIn(dir, name string, args ...string) (string, error) {
+	return runCmd(dir, name, args...)
 }
 
 func RunShell(script string) (string, error) {
@@ -259,15 +314,33 @@ var stdin = bufio.NewReader(os.Stdin)
 
 // ReadLine reads one line from stdin without the trailing newline.
 // Input is trimmed of surrounding whitespace, matching old Scanln behavior.
-func ReadLine() string {
-	line, _ := stdin.ReadString('\n')
-	return strings.TrimSpace(line)
+// It returns io.EOF when input ends before a line is available.
+func ReadLine() (string, error) {
+	line, err := stdin.ReadString('\n')
+	if err != nil {
+		if errors.Is(err, io.EOF) {
+			if line == "" {
+				return "", io.EOF
+			}
+			return strings.TrimSpace(line), nil
+		}
+		return "", err
+	}
+	return strings.TrimSpace(line), nil
 }
 
+// AskConfirmation asks until the user answers y/n; EOF aborts as false.
 func AskConfirmation(msg string) bool {
 	for {
 		fmt.Printf("%s [yn] ", msg)
-		input := ReadLine()
+		input, err := ReadLine()
+		if err != nil {
+			fmt.Println()
+			if !errors.Is(err, io.EOF) {
+				fmt.Fprintf(os.Stderr, "read confirmation: %v\n", err)
+			}
+			return false
+		}
 		switch strings.ToLower(input) {
 		case "y", "yes":
 			return true
