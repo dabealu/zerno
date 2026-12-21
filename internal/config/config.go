@@ -8,11 +8,12 @@ import (
 // password in editor previews.
 const MaskedPassword = "********"
 
-// DNSServersDefault is the resolver list for a fresh parameters.json
-// (Cloudflare/Quad9/Google, dual-stack). [] in parameters.json opts out of
-// pinning (per-link DHCP DNS wins); an absent key loads as [] too, so the
-// default only applies at generation time, never at load.
-var DNSServersDefault = []string{
+// DNSServersRecommended is the resolver list suggested for a fresh
+// parameters.json (Cloudflare/Quad9/Google, dual-stack). [] in parameters.json
+// opts out of pinning (per-link DHCP DNS wins); an absent key loads as [] too,
+// so the recommended list only applies at generation time and when explicitly
+// selected in the editor, never implicitly at load.
+var DNSServersRecommended = []string{
 	"1.1.1.1",
 	"9.9.9.10",
 	"8.8.8.8",

@@ -44,7 +44,7 @@ func validDraft() *config.Config {
 		Hostname: "oldhost", Username: "user", UserID: 1000, UserGID: 1000,
 		Timezone: "UTC", NetDev: "enp0s3", NetDevISO: "eth0",
 		CpuGovernor: testGovernors()[0], SwapSizePercent: 60,
-		DnsServers: slices.Clone(config.DNSServersDefault),
+		DnsServers: slices.Clone(config.DNSServersRecommended),
 	}
 }
 
@@ -407,15 +407,31 @@ func TestPromptScanFallbacks(t *testing.T) {
 func TestSmallPromptChoices(t *testing.T) {
 	cfg := validDraft()
 	cfg.DnsServers = []string{}
-	out := prompt(t, "d\n", testDetection(), nil, promptDNS, cfg)
-	if !slices.Equal(cfg.DnsServers, config.DNSServersDefault) {
-		t.Errorf("default DNS = %v", cfg.DnsServers)
+	out := prompt(t, "r\n", testDetection(), nil, promptDNS, cfg)
+	if !slices.Equal(cfg.DnsServers, config.DNSServersRecommended) {
+		t.Errorf("recommended DNS = %v", cfg.DnsServers)
 	}
 	cfg.DnsServers[0] = "changed"
-	if config.DNSServersDefault[0] == "changed" {
-		t.Error("promptDNS aliased DNSServersDefault")
+	if config.DNSServersRecommended[0] == "changed" {
+		t.Error("promptDNS aliased DNSServersRecommended")
 	}
-	mustContain(t, out, "[DHCP (no DNS pinning)]")
+	mustContain(t, out, "[recommended]", "r=recommended", "c=current")
+
+	// Enter selects the bracketed recommended list.
+	cfg = validDraft()
+	cfg.DnsServers = []string{"9.9.9.9"}
+	prompt(t, "\n", testDetection(), nil, promptDNS, cfg)
+	if !slices.Equal(cfg.DnsServers, config.DNSServersRecommended) {
+		t.Errorf("enter DNS = %v", cfg.DnsServers)
+	}
+
+	// current keeps the configured list regardless of what it holds.
+	cfg = validDraft()
+	cfg.DnsServers = []string{"9.9.9.9"}
+	prompt(t, "c\n", testDetection(), nil, promptDNS, cfg)
+	if !slices.Equal(cfg.DnsServers, []string{"9.9.9.9"}) {
+		t.Errorf("current DNS = %v", cfg.DnsServers)
+	}
 
 	cfg = validDraft()
 	prompt(t, "h\n", testDetection(), nil, promptDNS, cfg)

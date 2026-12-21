@@ -100,10 +100,10 @@ func TestNewDraftDefaults(t *testing.T) {
 		cfg.NetDev != "" || cfg.NetDevISO != "" {
 		t.Errorf("new draft optional fields not defaults: %+v", cfg)
 	}
-	eqSlice(t, "NewDraft DnsServers", cfg.DnsServers, DNSServersDefault)
+	eqSlice(t, "NewDraft DnsServers", cfg.DnsServers, DNSServersRecommended)
 	cfg.DnsServers[0] = "changed"
-	if DNSServersDefault[0] == "changed" {
-		t.Error("NewDraft shared DNSServersDefault")
+	if DNSServersRecommended[0] == "changed" {
+		t.Error("NewDraft shared DNSServersRecommended")
 	}
 }
 

@@ -298,7 +298,7 @@ iwd (WiFi daemon) ─── systemd-networkd ─── systemd-resolved
   DHCP-provided DNS wins, and systemd-resolved' compiled-in fallback servers
   (Quad9/Cloudflare/Google) cover links that provide none. Defaults are
   materialized only at parameters.json generation (`config.NewDraft()` writes
-  `DNSServersDefault` explicitly); `LoadForEdit()` does no nil-defaulting, so an absent
+  `DNSServersRecommended` explicitly); `LoadForEdit()` does no nil-defaulting, so an absent
   key on old files behaves as `[]` - update the live file when migrating.
 - **Per-connection DNS override**: don't edit the interface's `.network` file -
   `network()` in `sync.go` rewrites it verbatim on every `zerno sync`. Persistent

@@ -54,7 +54,7 @@ func NewDraft() *Config {
 		UserID:          DefaultUserID,
 		UserGID:         DefaultUserGID,
 		CpuGovernor:     DefaultCPUGovernor,
-		DnsServers:      slices.Clone(DNSServersDefault),
+		DnsServers:      slices.Clone(DNSServersRecommended),
 		SwapSizePercent: swapPercent,
 	}
 	if uid, gid, ok := LookupUserIDs(cfg.Username); ok {

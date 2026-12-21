@@ -232,32 +232,21 @@ func promptWiFi(p *prompter, cfg *config.Config) error {
 	return nil
 }
 
-func displayDNS(servers []string) string {
-	if len(servers) == 0 {
-		return "DHCP (no DNS pinning)"
-	}
-	if slices.Equal(servers, config.DNSServersDefault) {
-		return "default"
-	}
-	return strings.Join(servers, ", ")
-}
-
 func promptDNS(p *prompter, cfg *config.Config) error {
-	current := displayDNS(cfg.DnsServers)
 	for {
-		input, err := p.ask(p.promptLabel("DNS servers", current, "d=default, h=DHCP, or comma-separated IPs"))
+		input, err := p.ask(p.promptLabel("DNS servers", "recommended", "r=recommended, c=current, h=DHCP, or comma-separated IPs"))
 		if err != nil {
 			return err
 		}
 		switch strings.ToLower(input) {
-		case "":
+		case "", "r", "recommended":
+			cfg.DnsServers = slices.Clone(config.DNSServersRecommended)
+			return nil
+		case "c", "current":
 			if err := config.ValidateDNSServers(cfg.DnsServers); err != nil {
 				p.printError(err)
 				continue
 			}
-			return nil
-		case "d", "default":
-			cfg.DnsServers = slices.Clone(config.DNSServersDefault)
 			return nil
 		case "h", "dhcp":
 			cfg.DnsServers = []string{}
