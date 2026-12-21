@@ -329,7 +329,6 @@ func user() task.Task {
 				return err
 			}
 
-			fmt.Printf("warning: root and %s passwords are set to '1'\n", cfg.Username)
 			return nil
 		},
 	}

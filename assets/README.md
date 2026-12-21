@@ -12,6 +12,10 @@ Options:
 ## Quick Start
 
 > **WARNING:** `sudo zerno bootstrap` erases all data on the selected disk.
+>
+> **WARNING:** The configured user and `root` are both initially given the
+> password `1`. Change them right after the first reboot: run `passwd` for your
+> user and `sudo passwd root` for root.
 
 - ArchISO: `sudo zerno config`, follow the prompts and confirm the preview to save.
 - `sudo zerno bootstrap` — confirms the target disk, then **wipes it** and installs the base system.
@@ -59,6 +63,13 @@ sudo dmidecode -t memory | grep -E 'Speed:|Configured'
 if `Configured Memory Speed` is lower than the module's rated `Speed`,
 the XMP/EXPO profile is disabled — enable it in BIOS (named DOCP on ASUS,
 A-XMP on MSI, XMP on Gigabyte). if configured == rated, nothing to do.
+
+### Swap
+`sync` creates `/swapfile` once at `SwapSizePercent` of RAM: defaults are 100%
+up to 16 GiB and 60% above, while `0` disables swap creation. `sync` never
+resizes or removes an existing swapfile — to resize or disable it, remove it
+manually first (`sudo swapoff /swapfile && sudo rm /swapfile`, and delete its
+`/etc/fstab` line when disabling).
 
 ### Pipewire
 https://wiki.archlinux.org/title/PipeWire

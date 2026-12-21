@@ -422,7 +422,7 @@ func swap() task.Task {
 		Name: "create_swap_file",
 		RunFunc: func(cfg *config.Config) error {
 			if steps.FileExists("/swapfile") {
-				fmt.Println("/swapfile exists, skipping")
+				fmt.Println("/swapfile exists, skipping (remove it manually to resize or disable swap)")
 				return nil
 			}
 
