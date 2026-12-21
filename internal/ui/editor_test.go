@@ -433,6 +433,14 @@ func TestSmallPromptChoices(t *testing.T) {
 		t.Errorf("current DNS = %v", cfg.DnsServers)
 	}
 
+	// An absent/null list stays DHCP but is materialized as [] for the file.
+	cfg = validDraft()
+	cfg.DnsServers = nil
+	prompt(t, "\n", testDetection(), nil, promptDNS, cfg)
+	if cfg.DnsServers == nil || len(cfg.DnsServers) != 0 {
+		t.Errorf("nil DNS not normalized to empty slice: %#v", cfg.DnsServers)
+	}
+
 	cfg = validDraft()
 	prompt(t, "d\n", testDetection(), nil, promptDNS, cfg)
 	if cfg.DnsServers == nil || len(cfg.DnsServers) != 0 {

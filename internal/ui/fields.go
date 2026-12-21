@@ -244,6 +244,9 @@ func promptDNS(p *prompter, cfg *config.Config) error {
 				p.printError(err)
 				continue
 			}
+			if cfg.DnsServers == nil {
+				cfg.DnsServers = []string{}
+			}
 			return nil
 		case "r", "recommended":
 			cfg.DnsServers = slices.Clone(config.DNSServersRecommended)
