@@ -147,6 +147,16 @@ func TestReadme(t *testing.T) {
 	}
 }
 
+func TestDeSDLVideoDriver(t *testing.T) {
+	data, err := ReadFile("files/de")
+	if err != nil {
+		t.Fatalf("files/de missing from embedded assets: %v", err)
+	}
+	if !strings.Contains(string(data), "export SDL_VIDEODRIVER=wayland,x11") {
+		t.Error("files/de: SDL_VIDEODRIVER should fall back to x11")
+	}
+}
+
 func TestConfScriptsContent(t *testing.T) {
 	navPy, err := ReadFile("conf/waybar-nav.py")
 	if err != nil {

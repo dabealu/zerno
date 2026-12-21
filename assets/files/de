@@ -18,7 +18,7 @@ export GTK_THEME=Materia-dark
 # export GTK2_RC_FILES=/usr/share/themes/Adwaita-dark/gtk-2.0/gtkrc
 
 export CLUTTER_BACKEND=wayland
-export SDL_VIDEODRIVER=wayland
+export SDL_VIDEODRIVER=wayland,x11
 export ELM_DISPLAY=wl
 export ELM_ACCEL=opengl
 export ECORE_EVAS_ENGINE=wayland_egl

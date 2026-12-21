@@ -172,11 +172,15 @@ func FormatDevice(devPath, isoPath string) error {
 		return err
 	}
 
+	// 2 GiB ISO partition: current Arch ISOs are ~1.2 GiB. Keep in sync with
+	// the storage partition start below.
+	const isoPartEnd = "2048MiB"
+
 	fmt.Println("creating partitions")
 	if err := parted("mklabel", "gpt"); err != nil {
 		return err
 	}
-	if err := parted("mkpart", "Arch_ISO", "fat32", "1MiB", "1024MiB"); err != nil {
+	if err := parted("mkpart", "Arch_ISO", "fat32", "1MiB", isoPartEnd); err != nil {
 		return err
 	}
 	if _, err := steps.RunCmd("mkfs.fat", "-F", "32", devPath+"1"); err != nil {
@@ -214,7 +218,7 @@ func FormatDevice(devPath, isoPath string) error {
 		}
 	}
 
-	if err := parted("mkpart", "FlashDrive", "ext4", "1024MiB", "100%"); err != nil {
+	if err := parted("mkpart", "FlashDrive", "ext4", isoPartEnd, "100%"); err != nil {
 		return err
 	}
 	if _, err := steps.RunCmd("mkfs.ext4", devPath+"2"); err != nil {
@@ -225,36 +229,66 @@ func FormatDevice(devPath, isoPath string) error {
 	return nil
 }
 
-func ensureMultilib() error {
-	content, err := steps.ReadFile("/etc/pacman.conf")
+// ensureMultilib enables the multilib repository in the pacman config at path.
+// It reports whether the file changed; an already-enabled repo is a no-op.
+func ensureMultilib(path string) (bool, error) {
+	content, err := steps.ReadFile(path)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	lines := strings.Split(content, "\n")
-	var newLines []string
-	skipUntilNextSection := false
-
 	for _, line := range lines {
-		multilibRe := regexp.MustCompile(`#?\[multilib\]`)
-		if multilibRe.MatchString(line) {
-			skipUntilNextSection = true
-			continue
+		if strings.TrimSpace(line) == "[multilib]" {
+			return false, nil
 		}
-		if skipUntilNextSection {
-			if strings.HasPrefix(strings.TrimSpace(line), "[") {
-				skipUntilNextSection = false
-				newLines = append(newLines, line)
-			}
-			continue
-		}
-		newLines = append(newLines, line)
 	}
 
-	newLines = append(newLines, "[multilib]")
-	newLines = append(newLines, "Include = /etc/pacman.d/mirrorlist")
+	commentedHeader := regexp.MustCompile(`^\s*#\s*\[multilib\]\s*$`)
+	commentedSection := regexp.MustCompile(`^\s*#\s*\[`)
+	commentedInclude := regexp.MustCompile(`^\s*#\s*(Include\s*=.*)$`)
+	for i, line := range lines {
+		if !commentedHeader.MatchString(line) {
+			continue
+		}
+		lines[i] = "[multilib]"
+		hasInclude := false
+		for j := i + 1; j < len(lines); j++ {
+			trimmed := strings.TrimSpace(lines[j])
+			if trimmed == "" {
+				continue
+			}
+			if strings.HasPrefix(trimmed, "[") || commentedSection.MatchString(lines[j]) {
+				break
+			}
+			if strings.HasPrefix(trimmed, "Include") {
+				hasInclude = true
+				continue
+			}
+			if matches := commentedInclude.FindStringSubmatch(lines[j]); matches != nil {
+				lines[j] = matches[1]
+				hasInclude = true
+				continue
+			}
+		}
+		if !hasInclude {
+			lines = append(lines[:i+1], append([]string{"Include = /etc/pacman.d/mirrorlist"}, lines[i+1:]...)...)
+		}
+		if err := steps.WriteFile(path, strings.Join(lines, "\n")); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
 
-	return steps.WriteFile("/etc/pacman.conf", strings.Join(newLines, "\n"))
+	trimmed := strings.TrimRight(content, "\n")
+	if trimmed != "" {
+		trimmed += "\n\n"
+	}
+	trimmed += "[multilib]\nInclude = /etc/pacman.d/mirrorlist\n"
+	if err := steps.WriteFile(path, trimmed); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // PCI-SIG vendor IDs (static values from the PCI-SIG vendor registry).
@@ -307,6 +341,28 @@ func detectGPUVendor(sysFS string) (string, error) {
 	}
 }
 
+func steamPackages(vendor string) []string {
+	driverPackages := map[string][]string{
+		"intel": {"vulkan-intel", "lib32-vulkan-intel"},
+		"amd":   {"vulkan-radeon", "lib32-vulkan-radeon"},
+	}
+
+	// Multilib is still required even though Steam is now 64-bit: the Steam
+	// runtime and many games still rely on 32-bit libraries and drivers.
+	// https://gitlab.archlinux.org/archlinux/packaging/packages/steam/-/issues/34
+	pkgs := []string{
+		"ttf-liberation",
+		"vulkan-tools",
+		"lib32-mesa",
+		"lib32-libpulse",
+		"steam",
+		"gamescope",
+		"mangohud",
+		"ntsync-autoload",
+	}
+	return append(pkgs, driverPackages[vendor]...)
+}
+
 // steam installs Steam + gamescope when cfg.Steam is set. The GPU vendor is
 // auto-detected here (amd/intel); nvidia is unsupported (see steam.md).
 func steam() task.Task {
@@ -323,29 +379,17 @@ func steam() task.Task {
 			}
 			fmt.Println("detected gpu vendor:", vendor)
 
-			driverPackages := map[string]string{
-				"intel": "vulkan-intel lib32-vulkan-intel",
-				"amd":   "vulkan-radeon lib32-vulkan-radeon",
-			}
-
-			pkgs := []string{
-				"ttf-liberation",
-				"vulkan-icd-loader",
-				"vulkan-tools",
-				"lib32-mesa",
-				"lib32-systemd",
-				"lib32-pulseaudio",
-				"steam",
-				"gamescope",
-				"mangohud",
-				driverPackages[vendor],
-			}
-
-			if err := ensureMultilib(); err != nil {
+			changed, err := ensureMultilib("/etc/pacman.conf")
+			if err != nil {
 				return err
 			}
+			if changed {
+				if _, err := steps.RunCmd("pacman", "-Syu", "--noconfirm"); err != nil {
+					return err
+				}
+			}
 
-			return steps.PacmanPackages(pkgs)
+			return steps.PacmanPackages(steamPackages(vendor))
 		},
 	}
 }
