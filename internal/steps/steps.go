@@ -15,8 +15,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"zerno/internal/paths"
 )
 
 func FileExists(path string) bool {
@@ -143,27 +141,23 @@ func ReadFile(path string) (string, error) {
 	return string(data), err
 }
 
-// errorLogFile returns the path collecting full output of failed commands next
-// to parameters.json, so details stay with the rest of the config.
-func errorLogFile() string {
-	return filepath.Join(paths.ConfDir(false), "install.log")
+// writeFailureLog writes one failed command's output to a private temp file.
+// The log is diagnostic only and intentionally ephemeral; a unique path avoids
+// stale files and symlink/ownership games in shared temp directories.
+func writeFailureLog(label, out string) string {
+	f, err := os.CreateTemp("", "zerno-install-*.log")
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "=== %s ===\n$ %s\n%s\n", time.Now().Format("2006-01-02 15:04:05"), label, out)
+	return f.Name()
 }
 
-const errorLogFileMode = 0640
-
-// runFailure appends the failing command and its full output to the log file
-// and returns a compact error carrying the last output lines.
+// runFailure writes the failing command and its full output to a temp log and
+// returns a compact error carrying the last output lines and that path.
 func runFailure(label, out string, cause error) error {
-	logPath := errorLogFile()
-	// O_NOFOLLOW keeps an existing symlink in the config directory from
-	// redirecting root's append into another file.
-	flags := os.O_APPEND | os.O_CREATE | os.O_WRONLY | syscall.O_NOFOLLOW
-	if f, ferr := os.OpenFile(logPath, flags, errorLogFileMode); ferr == nil {
-		// Enforce the mode even when the log already exists with looser permissions.
-		_ = f.Chmod(errorLogFileMode)
-		fmt.Fprintf(f, "\n=== %s ===\n$ %s\n%s\n", time.Now().Format("2006-01-02 15:04:05"), label, out)
-		f.Close()
-	}
+	logPath := writeFailureLog(label, out)
 
 	// single-line tail of the last few raw output lines - usually identifies
 	// the failure without opening the log; %q keeps it one clean line
@@ -173,7 +167,14 @@ func runFailure(label, out string, cause error) error {
 		lines = lines[len(lines)-maxTailLines:]
 	}
 	if len(lines) == 1 && lines[0] == "" {
-		return fmt.Errorf("%s failed: %w", label, cause)
+		if logPath == "" {
+			return fmt.Errorf("%s failed: %w", label, cause)
+		}
+		return fmt.Errorf("%s failed: %w (full output: %s)", label, cause, logPath)
+	}
+	if logPath == "" {
+		return fmt.Errorf("%s failed: %w; last output: %q",
+			label, cause, strings.Join(lines, " | "))
 	}
 	return fmt.Errorf("%s failed: %w; last output: %q (full output: %s)",
 		label, cause, strings.Join(lines, " | "), logPath)

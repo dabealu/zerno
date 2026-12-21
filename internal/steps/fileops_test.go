@@ -542,7 +542,7 @@ func TestAskConfirmation_YesNoLoop(t *testing.T) {
 }
 
 func TestRunFailure(t *testing.T) {
-	logPath := isolateErrorLog(t)
+	logDir := isolateErrorLog(t)
 	cause := errors.New("exit status 1")
 	err := runFailure("pacman -S --needed nginx", "error: target not found: nginx\n", cause)
 	if err == nil {
@@ -555,6 +555,7 @@ func TestRunFailure(t *testing.T) {
 	if !strings.Contains(msg, "target not found") {
 		t.Errorf("error should contain last output line: %v", msg)
 	}
+	logPath := soleFailureLog(t, logDir)
 	if !strings.Contains(msg, logPath) {
 		t.Errorf("error should contain log path %s: %v", logPath, msg)
 	}
@@ -563,7 +564,7 @@ func TestRunFailure(t *testing.T) {
 		!strings.Contains(string(data), "target not found") {
 		t.Errorf("failure log = %q, %v", data, readErr)
 	}
-	if info, statErr := os.Stat(logPath); statErr != nil || info.Mode().Perm() != 0640 {
-		t.Errorf("failure log mode = %v, %v, want 0640", info, statErr)
+	if info, statErr := os.Stat(logPath); statErr != nil || info.Mode().Perm() != 0600 {
+		t.Errorf("failure log mode = %v, %v, want 0600", info, statErr)
 	}
 }
