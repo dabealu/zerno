@@ -234,7 +234,7 @@ func promptWiFi(p *prompter, cfg *config.Config) error {
 
 func promptDNS(p *prompter, cfg *config.Config) error {
 	for {
-		input, err := p.ask(p.promptLabel("DNS servers", "recommended", "r=recommended, c=current, h=DHCP, or comma-separated IPs"))
+		input, err := p.ask(p.promptLabel("DNS servers", "recommended", "r=recommended, c=current, d=DHCP, or comma-separated IPs"))
 		if err != nil {
 			return err
 		}
@@ -248,7 +248,7 @@ func promptDNS(p *prompter, cfg *config.Config) error {
 				continue
 			}
 			return nil
-		case "h", "dhcp":
+		case "d", "dhcp":
 			cfg.DnsServers = []string{}
 			return nil
 		default:
