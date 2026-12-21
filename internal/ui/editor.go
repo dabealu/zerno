@@ -44,7 +44,7 @@ func RunConfig(draft *config.Config, opts Options) (saved bool, err error) {
 		d = *opts.detect
 	}
 	p := newPrompter(opts.In, opts.Out, opts.PasswordPrompt, d)
-	fmt.Fprintln(p.out, "zerno configuration (Enter keeps current, Ctrl-D discards)")
+	fmt.Fprintln(p.out, "zerno configuration")
 
 	fields := []func(*prompter, *config.Config) error{
 		func(p *prompter, c *config.Config) error {
