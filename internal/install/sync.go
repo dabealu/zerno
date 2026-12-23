@@ -32,7 +32,6 @@ func Sync(cfg *config.Config) {
 		swap(),
 		secureBoot(),
 		task.CopyFile("sysctl.d/01-swappiness.conf", "/etc/sysctl.d/01-swappiness.conf"),
-		splitLockMitigate(),
 		cpuGovernor(),
 		bluetooth(),
 		hardwareTuning(),
@@ -582,25 +581,6 @@ func cpuGovernor() task.Task {
 	}
 }
 
-// splitLockMitigate disables the intel-only split-lock stall (kernel >=5.19
-// penalty that wrecks some proton/wine games); amd has no detector, skip.
-func splitLockMitigate() task.Task {
-	return task.Task{
-		Name: "intel_split_lock_mitigate_off",
-		RunFunc: func(cfg *config.Config) error {
-			cpuInfo, err := os.ReadFile("/proc/cpuinfo")
-			if err != nil {
-				return err
-			}
-			if !strings.Contains(string(cpuInfo), "GenuineIntel") {
-				fmt.Println("non-intel cpu, skipping split lock sysctl")
-				return nil
-			}
-			return assets.Restore("sysctl.d/30-splitlock.conf", "/etc/sysctl.d/30-splitlock.conf")
-		},
-	}
-}
-
 func bluetooth() task.Task {
 	return task.Task{
 		Name: "setup_bluetooth",
@@ -630,13 +610,8 @@ func hardwareTuning() task.Task {
 	return task.Task{
 		Name: "configure_hardware_tuning",
 		RunFunc: func(cfg *config.Config) error {
-			for src, dst := range map[string]string{
-				"files/modprobe-iwlwifi.conf": "/etc/modprobe.d/iwlwifi.conf",
-				"files/modprobe-btusb.conf":   "/etc/modprobe.d/btusb.conf",
-			} {
-				if err := assets.Restore(src, dst); err != nil {
-					return err
-				}
+			if err := assets.Restore("files/modprobe-btusb.conf", "/etc/modprobe.d/btusb.conf"); err != nil {
+				return err
 			}
 			if _, err := steps.RunCmd("systemctl", "enable", "fstrim.timer"); err != nil {
 				return err
