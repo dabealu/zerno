@@ -31,7 +31,6 @@ set $ws0 "0:0"
 # swaymsg -t get_tree to get app_id
 assign [app_id="google-chrome"]         $ws1
 assign [app_id="org.telegram.desktop"]  $ws2
-assign [app_id="thunar"]                $ws4
 
 set $mod Mod4
 set $left  h

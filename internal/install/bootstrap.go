@@ -191,6 +191,7 @@ func pacstrap() task.Task {
 				"iwd",
 				"wireless-regdb",
 				"impala",
+				"bluetui",
 				"python",
 				"openssh",
 				"dnsutils",
