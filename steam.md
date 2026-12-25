@@ -78,7 +78,7 @@ Example Steam launch options:
 ```sh
 gamemoderun gamescope -w 1280 -h 720 -W 1920 -H 1080 -F fsr -- %command%
 # gamescope + mangohud with early FPS limiter and disabled vsync (1 to disable)
-MANGOHUD_CONFIG="fps_limit=45,fps_limit_method=early,vsync=1" mangohud gamescope -f -w 1920 -h 1080 -W 2560 -H 1440 -- %command%
+MANGOHUD_CONFIG="fps_limit=60,fps_limit_method=early,vsync=1" mangohud gamescope -f -w 1920 -h 1080 -W 2560 -H 1440 -- %command%
 ```
 
 > Warning: in testing, `gamescope --mangoapp` with `-r` did not reliably limit

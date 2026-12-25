@@ -143,6 +143,30 @@ func wifiDevice(cfg *config.Config) string {
 	return dev
 }
 
+// wifiRfkillBlocked reports whether any Wi-Fi rfkill switch is soft- or
+// hard-blocked. rfkill state persists across reboots via systemd-rfkill, so a
+// blocked radio is a normal user state (e.g. ethernet-only), not an iwd error.
+func wifiRfkillBlocked(rfkillDir string) bool {
+	entries, err := os.ReadDir(rfkillDir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		dir := filepath.Join(rfkillDir, entry.Name())
+		typ, err := os.ReadFile(filepath.Join(dir, "type"))
+		if err != nil || strings.TrimSpace(string(typ)) != "wlan" {
+			continue
+		}
+		for _, state := range []string{"soft", "hard"} {
+			blocked, err := os.ReadFile(filepath.Join(dir, state))
+			if err == nil && strings.TrimSpace(string(blocked)) == "1" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // waitForStation blocks until iwctl can address the station, i.e. iwd has come
 // up and registered the interface. timeout is in seconds (checked once per
 // second).
@@ -159,13 +183,15 @@ func waitForStation(dev string, timeout int) error {
 const iwdWaitDropInTemplate = `# iwd can start before the Wi-Fi radio is
 # ready and fail its initial autoconnect, leaving the interface down until
 # the link is manually cycled. Waiting for the device and forcing it up
-# before iwd starts fixes that race (ArchWiki FS#63912).
+# before iwd starts fixes that race (ArchWiki FS#63912). Ignore the
+# ExecStartPre failure while rfkill blocks Wi-Fi: iwd still starts and
+# reconnects once the radio is unblocked.
 [Unit]
 After=sys-subsystem-net-devices-%s.device
 Wants=sys-subsystem-net-devices-%s.device
 
 [Service]
-ExecStartPre=ip link set %s up
+ExecStartPre=-ip link set %s up
 `
 
 // wifiConnectCmd returns the full iwctl command (binary + argv) that connects
@@ -208,6 +234,9 @@ func wifiSetup() task.Task {
 			if err := steps.WriteFile(dropIn, dropInContent); err != nil {
 				return err
 			}
+			if _, err := steps.RunCmd("systemctl", "daemon-reload"); err != nil {
+				return err
+			}
 
 			if err := assets.Restore("files/iwd-main.conf", "/etc/iwd/main.conf"); err != nil {
 				return err
@@ -220,6 +249,14 @@ func wifiSetup() task.Task {
 			// a working connection survives a re-run of sync
 			if _, err := steps.RunCmd("systemctl", "start", "iwd"); err != nil {
 				return err
+			}
+
+			if wifiRfkillBlocked("/sys/class/rfkill") {
+				if !steps.HasDefaultRoute() {
+					return fmt.Errorf("Wi-Fi is rfkill-blocked and no default route exists; run 'sudo rfkill unblock wifi' (systemd-rfkill remembers it) or connect Ethernet")
+				}
+				log.Printf("Wi-Fi is rfkill-blocked, skipping iwd station wait (default route already exists)")
+				return nil
 			}
 
 			// 90s matches systemd's device-unit wait in the drop-in above
@@ -917,26 +954,7 @@ func installUtils() task.Task {
 				}
 			}
 
-			homeBinDir := fmt.Sprintf("/home/%s/bin", cfg.Username)
-			if err := os.MkdirAll(homeBinDir, 0755); err != nil {
-				return err
-			}
-
-			for _, src := range []string{
-				"files/display-disable-laptop.sh",
-				"files/display-enable-laptop.sh",
-				"files/display-poweroff-external.sh",
-			} {
-				dst := filepath.Join(homeBinDir, filepath.Base(src))
-				if err := assets.Restore(src, dst); err != nil {
-					return err
-				}
-				if err := os.Chmod(dst, 0755); err != nil {
-					return err
-				}
-			}
-
-			return steps.ChownRecursive(homeBinDir, cfg.UserID, cfg.UserGID)
+			return nil
 		},
 	}
 }
