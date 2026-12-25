@@ -81,6 +81,53 @@ func TestWifiDevice(t *testing.T) {
 	}
 }
 
+func TestWifiRfkillBlocked(t *testing.T) {
+	write := func(t *testing.T, dir, name, typ, soft, hard string) {
+		t.Helper()
+		d := filepath.Join(dir, name)
+		if err := os.MkdirAll(d, 0755); err != nil {
+			t.Fatal(err)
+		}
+		for file, val := range map[string]string{"type": typ, "soft": soft, "hard": hard} {
+			if err := os.WriteFile(filepath.Join(d, file), []byte(val+"\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	tests := []struct {
+		name  string
+		block func(t *testing.T, dir string)
+		want  bool
+	}{
+		{"none", nil, false},
+		{"wifi unblocked", func(t *testing.T, dir string) {
+			write(t, dir, "rfkill0", "wlan", "0", "0")
+		}, false},
+		{"wifi soft blocked", func(t *testing.T, dir string) {
+			write(t, dir, "rfkill0", "wlan", "1", "0")
+		}, true},
+		{"wifi hard blocked", func(t *testing.T, dir string) {
+			write(t, dir, "rfkill0", "wlan", "0", "1")
+		}, true},
+		{"bluetooth blocked only", func(t *testing.T, dir string) {
+			write(t, dir, "rfkill0", "bluetooth", "1", "0")
+			write(t, dir, "rfkill1", "wlan", "0", "0")
+		}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tt.block != nil {
+				tt.block(t, dir)
+			}
+			if got := wifiRfkillBlocked(dir); got != tt.want {
+				t.Errorf("wifiRfkillBlocked() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestWifiConnectCmd(t *testing.T) {
 	tests := []struct {
 		name string

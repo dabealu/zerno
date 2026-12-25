@@ -23,22 +23,32 @@ CHIP_BG = "#3a3a3a"
 
 BY_APP = {
     "google-chrome": "\uf0ac", "chromium": "\uf0ac", "firefox": "\uf0ac",
-    "Alacritty": "\ue795", "alacritty": "\ue795", "kitty": "\ue795",
-    "ghostty": "\ue795", "Ghostty": "\ue795",
-    "thunar": "\uf07b", "Thunar": "\uf07b", "nautilus": "\uf07b",
-    "org.telegram.desktop": "\uf1d8", "Telegram": "\uf1d8",
+    "alacritty": "\ue795", "kitty": "\ue795", "ghostty": "\ue795",
+    "thunar": "\uf07b", "nautilus": "\uf07b", "org.gnome.nautilus": "\uf07b",
+    "org.telegram.desktop": "\uf1d8", "telegram": "\uf1d8",
     "virt-manager": "\uf108",
-    "Steam": "\uf1b7", "steam": "\uf1b7",
+    "steam": "\uf1b7",
+    "blueman-manager": "\U000f00af",
+    "pavucontrol": "\U000f0ea2", "org.pulseaudio.pavucontrol": "\U000f0ea2",
+    "evince": "\U000f0226", "org.gnome.evince": "\U000f0226",
+    "ristretto": "\U000f02e9", "org.xfce.ristretto": "\U000f02e9",
+    "transmission-gtk": "\U000f01da", "transmission": "\U000f01da",
+    "com.transmissionbt.transmission": "\U000f01da",
+    "vlc": "\U000f0567",
+    "audacious": "\U000f075a",
+    "nwg-look": "\U000f0493",
+    "wdisplays": "\U000f0379", "network.cycles.wdisplays": "\U000f0379",
 }
 
 
 def glyph(app, title):
+    title_l = title.lower()
     # vim reports a "nvim"/"vim"-prefixed window title (see nvim options.lua)
-    if title.startswith(("nvim", "vim")):
+    if title_l.startswith(("nvim", "vim")):
         return "\uf36f"
-    if title.startswith("opencode") or title[:2].lower() == "oc":
+    if title_l.startswith("opencode") or title_l[:2] == "oc":
         return "\uee15"
-    return BY_APP.get(app, "\ueef6")
+    return BY_APP.get(app.lower(), "\ueef6")
 
 
 def span(glyph_, focused):
@@ -82,7 +92,9 @@ class Sway:
 def leaves(node):
     kids = node.get("nodes", []) + node.get("floating_nodes", [])
     if not kids:
-        yield node
+        # An empty workspace is a leaf too; only yield actual windows.
+        if node.get("type") not in ("root", "output", "workspace"):
+            yield node
         return
     for kid in kids:
         yield from leaves(kid)

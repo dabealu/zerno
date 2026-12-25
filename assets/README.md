@@ -31,6 +31,22 @@ iwctl station wlan0 connect "SSID"
 ```
 `iwctl station wlan0 get-networks` scans for available networks
 
+### Disable Wi-Fi (ethernet only)
+`rfkill` soft-blocks the Wi-Fi radio (Bluetooth stays on, so a Bluetooth mouse
+keeps working). `systemd-rfkill` remembers the state across reboots; no extra
+config file is needed.
+
+```bash
+sudo rfkill block wifi     # turn Wi-Fi off (persists until unblocked)
+sudo rfkill unblock wifi   # turn Wi-Fi back on
+rfkill list                # check: phy0 Wireless LAN, and hci* Bluetooth
+```
+
+Do not use `rfkill block all` unless you want Bluetooth off too. While Wi-Fi is
+blocked, iwd/impala show the adapter as powered off; after unblocking, iwd
+reconnects normally. Impala's device power toggle (`o`) is runtime-only and
+does not replace `rfkill` for persistence.
+
 ### DNS
 Pins the resolvers in `DnsServers` (`parameters.json`) for every network
 (default: Cloudflare/Quad9/Google, dual-stack). Set `"DnsServers": []` to use
